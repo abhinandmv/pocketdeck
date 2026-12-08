@@ -27,6 +27,10 @@ export type Status = {
     error: string | null;
     busy: string | null;
     auto: boolean;
+    /** The phone app version in the latest release. */
+    phone_app: string | null;
+    phone_busy: string | null;
+    phone_errors: string[];
   };
 };
 
@@ -51,6 +55,24 @@ export const CLOCK_STYLES: [AmbientSettings["clockStyle"], string][] = [
 
 export const IDLE_CHOICES = [1, 2, 5, 10, 30];
 export const ROTATE_CHOICES = [0, 30, 60, 300, 1800];
+
+/** Whether version `a` is newer than `b` (updates.rs `newer`): unreadable counts as not newer. */
+export function newer(a: string | null | undefined, b: string | null | undefined): boolean {
+  const parse = (v: string | null | undefined) => {
+    const parts = v?.split("-")[0].split(".").map(Number);
+    return parts?.length === 3 && parts.every(Number.isInteger) ? parts : null;
+  };
+  const [x, y] = [parse(a), parse(b)];
+  if (!x || !y) return false;
+  const i = x.findIndex((n, i) => n !== y[i]);
+  return i >= 0 && x[i] > y[i];
+}
+
+/** The phone app version phone `deckId` can update to, if it runs an older one. */
+export function phoneUpdate(status: Status, deckId: string): string | null {
+  const latest = status.updates.phone_app;
+  return newer(latest, status.ambient[deckId]?.app_version) ? latest : null;
+}
 
 /** How a phone is connected right now; USB wins when it's on both. */
 export function linkOf(status: Status, deckId: string): Link | undefined {

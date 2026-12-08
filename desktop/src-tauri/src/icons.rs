@@ -86,6 +86,11 @@ pub fn image_data_url(url: &str) -> Result<String, String> {
 }
 
 pub(crate) fn client(public_only: bool) -> ureq::Agent {
+    client_with_timeout(public_only, Duration::from_secs(6))
+}
+
+/// [`client`] with a longer `timeout`, for big downloads (the phone app).
+pub(crate) fn client_with_timeout(public_only: bool, timeout: Duration) -> ureq::Agent {
     // The same crypto as the Wi-Fi listener, so there's one TLS stack to build (no C toolchain).
     #[allow(deprecated)]
     let tls = ureq::tls::TlsConfig::builder()
@@ -93,7 +98,7 @@ pub(crate) fn client(public_only: bool) -> ureq::Agent {
         .build();
     let config = ureq::Agent::config_builder()
         .tls_config(tls)
-        .timeout_global(Some(Duration::from_secs(6)))
+        .timeout_global(Some(timeout))
         .max_redirects(5)
         // Never through a proxy: the Guard would then check the proxy's address, not the
         // site's, and the proxy would connect anywhere (#1). Icons are skipped on proxy-only networks.

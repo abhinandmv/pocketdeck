@@ -80,6 +80,8 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
     private val artwork = mutableStateOf<ImageBitmap?>(null)
     /** Where the now-playing card is on screen: taps there aren't "waking up" taps. */
     private val cardBounds = mutableStateOf<Rect?>(null)
+    /** The phone app version in the latest release, as the computer last said. */
+    private val latestApp = mutableStateOf<String?>(null)
     /** Percent of media received from the computer, or null when nothing is arriving. */
     private val receiving = mutableStateOf<Int?>(null)
     /** When the computer went away (elapsedRealtime), or 0 while connected. */
@@ -167,6 +169,8 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
                 libraryItems.value,
                 selected.value.size,
                 receiving.value,
+                update = latestApp.value?.takeIf { isNewer(it, BuildConfig.VERSION_NAME) },
+                onUsb = connected.value == Link.USB,
                 onPair = { showSettings = false; scanQr() },
                 onDismiss = { showSettings = false },
             )
@@ -221,6 +225,10 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
         libraryItems.value = library.items()
         selected.value = library.selected()
         reportLibrary()
+    }
+
+    override fun appUpdate(version: String) {
+        latestApp.value = version.ifEmpty { null }
     }
 
     /** What's playing changed. A new track's cover comes with it; otherwise the last one stays. */

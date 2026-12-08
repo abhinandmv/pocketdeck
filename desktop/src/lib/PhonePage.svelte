@@ -1,7 +1,7 @@
 <script lang="ts">
   import { convertFileSrc, invoke } from "@tauri-apps/api/core";
   import ConfirmButton from "./ConfirmButton.svelte";
-  import { IDLE_CHOICES, linkOf, linkText, ROTATE_CHOICES, type AmbientSettings, type Status } from "./status";
+  import { IDLE_CHOICES, linkOf, linkText, phoneUpdate, ROTATE_CHOICES, type AmbientSettings, type Status } from "./status";
 
   type Item = { name: string; path: string; video: boolean; thumb: string | null };
 
@@ -15,6 +15,7 @@
   const deck = $derived(status.paired.find((d) => d.id === deckId));
   const link = $derived(linkOf(status, deckId));
   const report = $derived(status.ambient[deckId]);
+  const update = $derived(phoneUpdate(status, deckId));
 
   let library = $state<Item[]>([]);
   $effect(() => {
@@ -56,7 +57,26 @@
     <span class="muted">{linkText(link)}</span>
   </header>
   {#if link}
-    <p class="muted version">PocketDeck app {report?.app_version ?? "version unknown (update the phone app)"}</p>
+    <p class="muted version">
+      PocketDeck app {report?.app_version ?? "version unknown (update the phone app)"}
+      {#if update}<span class="new">{update} ↑</span>{/if}
+    </p>
+  {/if}
+  {#if update || status.updates.phone_busy || status.updates.phone_errors.length}
+    <section>
+      <h2>Phone app update</h2>
+      {#each status.updates.phone_errors as e}<p class="error">{e}</p>{/each}
+      {#if status.updates.phone_busy}
+        <p class="muted">{status.updates.phone_busy}</p>
+      {:else if update && link === "usb"}
+        <div class="row">
+          <button class="primary" onclick={() => invoke("update_phones_now")}>Update now</button>
+          <span class="muted small">Installs {update} over USB; the phone keeps its pairing, settings and media. Any other phone on USB with an older app updates too.</span>
+        </div>
+      {:else if update}
+        <p class="muted">Plug this phone in with USB to update it to {update}.</p>
+      {/if}
+    </section>
   {/if}
 
   <section>
@@ -137,6 +157,14 @@
   }
   header h1 {
     margin: 0;
+  }
+  .new {
+    margin-left: 8px;
+    font-weight: 600;
+    color: var(--accent);
+  }
+  .row button {
+    flex: none;
   }
   .version {
     margin: 0.3rem 0 0;

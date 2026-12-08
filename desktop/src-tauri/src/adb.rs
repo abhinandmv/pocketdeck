@@ -26,6 +26,10 @@ pub async fn watch(app: AppHandle, agent: Arc<Agent>) {
         // adb calls block, so they run off the async runtime.
         match tauri::async_runtime::spawn_blocking(move || tick(&adb, &agent, prev)).await {
             Ok(Ok(now)) => {
+                // A phone just plugged in may run an older app (updated if Update automatically is on).
+                if now.iter().any(|s| !ready.contains(s)) {
+                    tauri::async_runtime::spawn(crate::updates::phone_plugged_in(app.clone()));
+                }
                 ready = now;
                 crate::update(&app, |s| {
                     s.adb_error = None;
@@ -73,7 +77,7 @@ fn tick(adb: &Path, agent: &Agent, prev: BTreeSet<String>) -> Result<BTreeSet<St
 
 /// The code goes in on stdin, not as an argument: other accounts on this computer can read
 /// any process's command line. (On the phone, apps can't see other processes' arguments.)
-fn open_deck(adb: &Path, serial: &str, code: &str) {
+pub fn open_deck(adb: &Path, serial: &str, code: &str) {
     let script = format!(r#"read -r c; am start -n {DECK_ACTIVITY} --es code "$c""#);
     let child = Command::new(adb)
         .args(["-s", serial, "shell", &script])
@@ -102,7 +106,7 @@ fn parse_devices(out: &str) -> Vec<&str> {
 
 /// A Finder-launched app doesn't get the shell's PATH, so look in the usual SDK folders first.
 // shortcut: needs Android platform-tools installed; bundle adb with the Agent before a public release.
-fn find_adb() -> PathBuf {
+pub fn find_adb() -> PathBuf {
     let exe = if cfg!(windows) { "adb.exe" } else { "adb" };
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let candidates = [
@@ -120,9 +124,84 @@ fn find_adb() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(exe)) // fall back to PATH
 }
 
+/// The PocketDeck app version installed on phone `serial`, if it has one.
+pub fn installed_version(adb: &Path, serial: &str) -> Option<String> {
+    let out = Command::new(adb)
+        .args(["-s", serial, "shell", "dumpsys", "package", "dev.abhinandmv.pocketdeck"])
+        .output()
+        .ok()?;
+    version_name(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn version_name(dumpsys: &str) -> Option<String> {
+    dumpsys
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("versionName="))
+        .map(|v| v.trim().to_string())
+}
+
+/// The phone's model name ("Redmi K20 Pro"), for messages.
+pub fn model(adb: &Path, serial: &str) -> String {
+    Command::new(adb)
+        .args(["-s", serial, "shell", "getprop", "ro.product.model"])
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| serial.to_string())
+}
+
+/// Installs `apk` over the phone's app (`-r`: keeps its data, so pairing, settings and media stay).
+/// Never uninstalls: if Android refuses, the phone keeps the app it has.
+pub fn install(adb: &Path, serial: &str, apk: &Path) -> Result<(), String> {
+    let out = Command::new(adb)
+        .args(["-s", serial, "install", "-r"])
+        .arg(apk)
+        .output()
+        .map_err(|e| e.to_string())?;
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    if out.status.success() && text.contains("Success") {
+        Ok(())
+    } else {
+        Err(install_error(&text))
+    }
+}
+
+fn install_error(output: &str) -> String {
+    let code = output
+        .split(|c: char| !(c.is_ascii_uppercase() || c == '_'))
+        .find(|w| w.starts_with("INSTALL_"));
+    match code {
+        Some("INSTALL_FAILED_UPDATE_INCOMPATIBLE") => "its PocketDeck app is signed with a different key (a build made from source). \
+            To switch to the released app, uninstall PocketDeck on the phone, then plug it in again."
+            .into(),
+        Some("INSTALL_FAILED_VERSION_DOWNGRADE") => "it already has a newer PocketDeck app.".into(),
+        Some("INSTALL_FAILED_INSUFFICIENT_STORAGE") => "it's out of storage space.".into(),
+        Some("INSTALL_FAILED_USER_RESTRICTED") => {
+            "the phone blocked installing over USB (allow \"Install via USB\" in Developer options).".into()
+        }
+        Some(code) => format!("Android refused it ({code})."),
+        None => format!("adb failed: {}", output.trim()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parse_devices;
+    use super::{install_error, parse_devices, version_name};
+
+    #[test]
+    fn reads_the_installed_version() {
+        let out = "Packages:\n  Package [dev.abhinandmv.pocketdeck] (abc):\n    versionCode=100 minSdk=24\n    versionName=0.1.0\n";
+        assert_eq!(version_name(out).as_deref(), Some("0.1.0"));
+        assert_eq!(version_name("Unable to find package"), None);
+    }
+
+    #[test]
+    fn explains_a_refused_install() {
+        let out = "Performing Streamed Install\nadb: failed to install x.apk: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package signatures do not match]";
+        assert!(install_error(out).contains("signed with a different key"));
+        assert!(install_error("Failure [INSTALL_FAILED_OOPS]").contains("INSTALL_FAILED_OOPS"));
+    }
 
     #[test]
     fn only_ready_phones_are_listed() {

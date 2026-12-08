@@ -137,6 +137,13 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(stream: S, link: Link, app: A
     if ws.send(Message::text(first)).await.is_err() {
         return;
     }
+    // The latest phone app, if a check found one: the phone's ⚙ sheet shows it when it's newer.
+    let phone_app = app.state::<std::sync::Mutex<crate::Status>>().lock().unwrap().updates.phone_app.clone();
+    if let Some(version) = phone_app {
+        if ws.send(Message::text(crate::updates::app_update_message(&version))).await.is_err() {
+            return;
+        }
+    }
 
     // Anything else that needs this socket (media transfers) queues here. Short, so a big
     // transfer waits for the socket instead of piling up in memory.

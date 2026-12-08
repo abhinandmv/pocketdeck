@@ -87,9 +87,27 @@ pub fn setup(app: &AppHandle, data_dir: &Path) -> tauri::Result<()> {
     let asked = data_dir.join("autostart-set");
     if !cfg!(debug_assertions) && !asked.exists() {
         let _ = app.autolaunch().enable();
-        let _ = std::fs::write(asked, b"");
+        let _ = std::fs::write(&asked, b"");
     }
+    login_flag(app, std::env::args());
     Ok(())
+}
+
+/// `--start-at-login` / `--no-start-at-login`, from the installer: sets Start at login, also when
+/// PocketDeck is already running (the single-instance plugin hands the second launch's arguments here).
+pub fn login_flag(app: &AppHandle, args: impl IntoIterator<Item = String>) {
+    let on = args.into_iter().find_map(|a| match a.as_str() {
+        "--start-at-login" => Some(true),
+        "--no-start-at-login" => Some(false),
+        _ => None,
+    });
+    if let Some(on) = on {
+        let _ = set_start_at_login(app.clone(), on);
+        // Counts as the user's answer: the first-run default doesn't apply any more.
+        if let Ok(dir) = app.path().app_data_dir() {
+            let _ = std::fs::write(dir.join("autostart-set"), b"");
+        }
+    }
 }
 
 #[tauri::command]

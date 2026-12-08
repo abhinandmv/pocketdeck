@@ -10,7 +10,7 @@
   import PhonePage from "$lib/PhonePage.svelte";
   import SettingsPage from "$lib/SettingsPage.svelte";
   import AmbientPage from "$lib/AmbientPage.svelte";
-  import { linkOf, linkText, type Status } from "$lib/status";
+  import { linkOf, linkText, phoneUpdate, type Status } from "$lib/status";
 
   type View =
     | { page: "phones" }
@@ -38,6 +38,9 @@
     return () => stop.then((f) => f());
   });
 
+  /** The newest phone app any paired phone could update to (the Phones item shows it). */
+  const phoneBadge = $derived(status?.paired.map((d) => status && phoneUpdate(status, d.id)).find(Boolean));
+
   /** A phone's page belongs under Phones in the sidebar. */
   const section = $derived(view.page === "phone" ? "phones" : view.page);
   /** The phone pinned at the bottom of the sidebar: the first connected one, else the first paired. */
@@ -60,6 +63,7 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={item.d} /></svg>
         {item.label}
         {#if item.page === "settings" && status?.updates.available}<span class="badge">{status.updates.available} ↑</span>{/if}
+        {#if item.page === "phones" && phoneBadge}<span class="badge">{phoneBadge} ↑</span>{/if}
       </button>
     {/each}
     {#if status && pinned}

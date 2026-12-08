@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { linkOf, linkText, type Status } from "./status";
+  import { linkOf, linkText, phoneUpdate, type Status } from "./status";
 
   let { status, onopen }: { status: Status; onopen: (deckId: string) => void } = $props();
 
@@ -20,7 +20,9 @@
         <svg class="chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
       </span>
       <span class="muted">{linkText(link)}{report?.settings ? ` · ${MODES[report.settings.mode] ?? ""}` : ""}{report ? ` · Showing ${report.selected.length}` : ""}</span>
-      {#if report?.app_version}<span class="muted small">App {report.app_version}</span>{/if}
+      {#if report?.app_version}
+        <span class="muted small">App {report.app_version}{#if phoneUpdate(status, deck.id)}<span class="new">{phoneUpdate(status, deck.id)} ↑</span>{/if}</span>
+      {/if}
     </button>
   {/each}
   <div class="add muted">
@@ -68,6 +70,11 @@
   .chevron {
     margin-left: auto;
     color: var(--muted);
+  }
+  .new {
+    margin-left: 8px;
+    font-weight: 600;
+    color: var(--accent);
   }
   .add {
     border: 1.5px dashed var(--line-2);

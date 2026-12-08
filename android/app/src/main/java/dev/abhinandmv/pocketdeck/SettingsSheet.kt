@@ -29,6 +29,9 @@ fun SettingsSheet(
     library: List<MediaLibrary.Item>,
     shown: Int,
     receiving: Int?,
+    /** A newer phone app version, if the computer has one. */
+    update: String?,
+    onUsb: Boolean,
     onPair: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -72,6 +75,14 @@ fun SettingsSheet(
                     "On Ambient",
                     settings.overlay.label + if (settings.clock) " · ${settings.clockStyle.label} clock" else "",
                 )
+                Setting(
+                    "App",
+                    BuildConfig.VERSION_NAME + when {
+                        update == null -> ""
+                        onUsb -> "  ·  $update ↑ (update from PocketDeck on your computer)"
+                        else -> "  ·  $update ↑ (plug in USB to update)"
+                    },
+                )
 
                 TextButton(onClick = onPair) { Text("Pair with a computer over Wi-Fi") }
             }
@@ -86,6 +97,15 @@ private fun Setting(name: String, value: String) {
         Text(name, style = MaterialTheme.typography.titleSmall)
         Text(value, color = Color.LightGray, style = MaterialTheme.typography.bodyMedium)
     }
+}
+
+/** Whether version [a] is newer than [b] ("0.2.0" > "0.1.9"). Unreadable counts as not newer. */
+internal fun isNewer(a: String, b: String): Boolean {
+    fun parse(v: String) = v.substringBefore('-').split('.').map { it.toIntOrNull() }
+        .takeIf { it.size == 3 && it.all { n -> n != null } }?.map { it!! }
+    val (x, y) = (parse(a) ?: return false) to (parse(b) ?: return false)
+    val i = x.indices.firstOrNull { x[it] != y[it] } ?: return false
+    return x[i] > y[i]
 }
 
 /** " (12 MB)": what the library takes on the phone. */

@@ -267,7 +267,8 @@ pub fn run() {
     tauri::Builder::default()
         // Must stay the first plugin. A second launch (Dock, login item, double-click) can't get
         // the ports, so it quits and shows this copy's window instead.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            background::login_flag(app, args);
             background::show(app)
         }))
         .plugin(background::autostart_plugin())
@@ -284,6 +285,7 @@ pub fn run() {
         .manage(watch::channel(music::Playing::default()).0)
         .manage(media::Retries::default())
         .manage(updates::Found::default())
+        .manage(updates::Phones::default())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let agent = Arc::new(Agent::load(dir.clone()));
@@ -335,7 +337,8 @@ pub fn run() {
             background::set_menu_bar_icon,
             updates::check_for_updates,
             updates::install_update,
-            updates::set_auto_update
+            updates::set_auto_update,
+            updates::update_phones_now
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

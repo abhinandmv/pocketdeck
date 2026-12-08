@@ -26,7 +26,25 @@ Programmable keys over USB or Wi-Fi, and a live wallpaper with a clock and now p
 
 ## Install
 
-Download the latest version from the [Releases page](https://github.com/abhinandmv/pocketdeck/releases/latest).
+Turn on **Developer options → USB debugging** on the phone ([how](https://developer.android.com/studio/debug/dev-options)), plug it in, then run one command.
+
+**macOS and Linux** (Terminal):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/abhinandmv/pocketdeck/main/install.sh | bash
+```
+
+**Windows** (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/abhinandmv/pocketdeck/main/install.ps1 | iex
+```
+
+It downloads the latest release, checks every file against its published checksum, installs and opens PocketDeck, asks whether it should start when you log in, and installs the phone app over USB. Running it again updates or repairs PocketDeck and keeps your settings, phones, Keys and Media library. After that, both apps update themselves.
+
+### Or download the files yourself
+
+From the [Releases page](https://github.com/abhinandmv/pocketdeck/releases/latest):
 
 | | File | |
 |---|---|---|
@@ -37,15 +55,15 @@ Download the latest version from the [Releases page](https://github.com/abhinand
 
 `SHA256SUMS.txt` on the same page lets you check the downloads.
 
-PocketDeck isn't signed with a paid Apple or Microsoft certificate, so the first launch needs one extra click:
+PocketDeck isn't signed with a paid Apple or Microsoft certificate, so a downloaded copy needs one extra click the first time (the install command avoids this):
 
 - **macOS:** if it says PocketDeck can't be opened, go to **System Settings → Privacy & Security** and click **Open Anyway**.
 - **Windows:** if SmartScreen appears, click **More info → Run anyway**.
 
 ### Get started
 
-1. On the phone, turn on **Developer options → USB debugging** ([how](https://developer.android.com/studio/debug/dev-options)).
-2. Open PocketDeck on the computer and plug the phone in. It opens PocketDeck on the phone, pairs and connects within a few seconds.
+1. With USB debugging on, plug the phone in while PocketDeck runs on the computer. It opens PocketDeck on the phone, pairs and connects within a few seconds.
+2. If the phone doesn't have the app yet (you downloaded the files yourself), install the `.apk` on it first.
 3. Set up your Keys on the **Keys** page. Changes show up on the phone straight away.
 
 To use it without the cable, turn on **Let phones connect over Wi-Fi** in **Settings**. A phone paired over USB then carries on over Wi-Fi when you unplug it. To pair a phone that has never been plugged in, click **Pair a phone over Wi-Fi** and scan the QR code from the phone.

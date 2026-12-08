@@ -46,6 +46,9 @@ class AgentLink(
 
         /** What's playing on the computer (null: nothing), and its cover as a `data:` URL when it's new. */
         fun nowPlaying(track: NowPlaying?, artwork: String?)
+
+        /** The phone app version in the latest release (the ⚙ sheet shows it when it's newer). */
+        fun appUpdate(version: String)
     }
 
     // Pings make a pulled cable or a lost Wi-Fi show up as a failure within seconds.
@@ -197,6 +200,7 @@ class AgentLink(
                 msg.optString("artwork").ifEmpty { null },
             )
             "state" -> msg.optJSONObject("muted")?.let { events.muted(Muted(it.optBoolean("mic"), it.optBoolean("speaker"))) }
+            "appUpdate" -> events.appUpdate(msg.optString("version"))
         }
     }
 

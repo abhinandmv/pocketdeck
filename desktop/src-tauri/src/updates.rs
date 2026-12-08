@@ -1,4 +1,4 @@
-//! The desktop app updating itself from the project's GitHub Releases.
+//! The desktop app updating itself, and phones over USB, from the project's GitHub Releases.
 //!
 //! Everything goes through api.github.com: the release (for its notes and files), then its
 //! `latest.json` and update file as API downloads. That works anonymously once the repo is public;
@@ -6,6 +6,8 @@
 //! (the download's redirect to GitHub's file storage drops it).
 
 use std::{
+    collections::BTreeSet,
+    path::PathBuf,
     process::Command,
     sync::Mutex,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -35,11 +37,34 @@ pub struct Updates {
     /// "Checking…", "Downloading 40 %", "Restarting…" while something is happening.
     pub busy: Option<String>,
     pub auto: bool,
+    /// The phone app version in the latest release (phones running an older one can update).
+    pub phone_app: Option<String>,
+    /// "Updating Redmi K20 Pro…" while a phone is being updated over USB.
+    pub phone_busy: Option<String>,
+    /// Why phones couldn't be updated, from the last try.
+    pub phone_errors: Vec<String>,
 }
 
 /// The update found by the last check, ready to install.
 #[derive(Default)]
 pub struct Found(Mutex<Option<Update>>);
+
+/// The phone app in the latest release: its version and where to download it.
+#[derive(Clone)]
+struct PhoneRelease {
+    version: String,
+    url: String,
+    token: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Phones {
+    latest: Mutex<Option<PhoneRelease>>,
+    /// (serial, version) pairs Android refused: not tried again unless asked.
+    refused: Mutex<BTreeSet<(String, String)>>,
+    /// One round of phone updates at a time.
+    running: tokio::sync::Mutex<()>,
+}
 
 pub fn auto_on(app: &AppHandle) -> bool {
     app.path().app_data_dir().is_ok_and(|d| !d.join(MANUAL).exists())
@@ -52,8 +77,12 @@ pub async fn watch(app: AppHandle) {
     tokio::time::sleep(Duration::from_secs(60)).await;
     loop {
         let found = check(&app).await;
-        if found && auto_on(&app) && !cfg!(debug_assertions) {
-            let _ = install(&app).await; // errors show in Settings
+        if auto_on(&app) && !cfg!(debug_assertions) {
+            // Phones first: the desktop update restarts the app, which would cut an install short.
+            update_phones(&app, false).await;
+            if found {
+                let _ = install(&app).await; // errors show in Settings
+            }
         }
         let failed = app.state::<Mutex<crate::Status>>().lock().unwrap().updates.error.is_some();
         tokio::time::sleep(if failed { RETRY } else { EVERY }).await;
@@ -65,21 +94,30 @@ pub async fn check(app: &AppHandle) -> bool {
     crate::update(app, |s| s.updates.busy = Some("Checking…".into()));
     let result = find(app).await;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let found = matches!(result, Ok(Some(_)));
+    let found = matches!(result, Ok((Some(_), _)));
+    let phone = result.as_ref().ok().and_then(|(_, p)| p.clone());
+    let phone_version = phone.as_ref().map(|p| p.version.clone());
+    if phone.is_some() {
+        *app.state::<Phones>().latest.lock().unwrap() = phone;
+    }
     crate::update(app, |s| {
         let u = &mut s.updates;
         u.busy = None;
         u.checked_at = Some(now);
         match &result {
-            Ok(update) => {
+            Ok((update, _)) => {
                 u.error = None;
+                u.phone_app = phone_version.clone();
                 u.available = update.as_ref().map(|x| x.version.clone());
                 u.notes = update.as_ref().and_then(|x| x.body.clone());
             }
             Err(e) => u.error = Some(format!("Couldn't check for updates: {e}")),
         }
     });
-    *app.state::<Found>().0.lock().unwrap() = result.ok().flatten();
+    *app.state::<Found>().0.lock().unwrap() = result.ok().and_then(|(u, _)| u);
+    if let Some(version) = phone_version {
+        tell_phones(app, &version);
+    }
     found
 }
 
@@ -125,17 +163,29 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
     }
 }
 
-async fn find(app: &AppHandle) -> Result<Option<Update>, String> {
+/// The desktop update (if newer than this app) and the phone app, from the latest release.
+async fn find(app: &AppHandle) -> Result<(Option<Update>, Option<PhoneRelease>), String> {
     let (release, token) = tauri::async_runtime::spawn_blocking(latest_release)
         .await
         .map_err(|e| e.to_string())??;
-    let manifest = asset_url(&release, "latest.json").ok_or("the latest release has no latest.json")?;
+    let phone = phone_release(&release, token.clone());
+    Ok((desktop_update(app, &release, &token).await?, phone))
+}
+
+fn phone_release(release: &Value, token: Option<String>) -> Option<PhoneRelease> {
+    let version = release["tag_name"].as_str()?.trim_start_matches('v').to_string();
+    let url = asset_url(release, &format!("PocketDeck-{version}.apk"))?;
+    Some(PhoneRelease { version, url, token })
+}
+
+async fn desktop_update(app: &AppHandle, release: &Value, token: &Option<String>) -> Result<Option<Update>, String> {
+    let manifest = asset_url(release, "latest.json").ok_or("the latest release has no latest.json")?;
     let mut builder = app
         .updater_builder()
         .endpoints(vec![Url::parse(&manifest).map_err(|e| e.to_string())?])
         .and_then(|b| b.header("Accept", "application/octet-stream"))
         .map_err(|e| e.to_string())?;
-    if let Some(token) = &token {
+    if let Some(token) = token {
         builder = builder.header("Authorization", format!("Bearer {token}")).map_err(|e| e.to_string())?;
     }
     let updater = builder.build().map_err(|e| e.to_string())?;
@@ -144,10 +194,125 @@ async fn find(app: &AppHandle) -> Result<Option<Update>, String> {
     };
     // latest.json names the file by its github.com link; fetch the same file through the API.
     let file = file_name(&update.download_url).unwrap_or_default();
-    let url = asset_url(&release, &file).ok_or(format!("the latest release has no {file}"))?;
+    let url = asset_url(release, &file).ok_or(format!("the latest release has no {file}"))?;
     update.download_url = Url::parse(&url).map_err(|e| e.to_string())?;
     update.body = release["body"].as_str().filter(|b| !b.trim().is_empty()).map(str::to_string);
     Ok(Some(update))
+}
+
+/// Tells every connected phone the latest phone app version (its ⚙ sheet compares it with its own).
+fn tell_phones(app: &AppHandle, version: &str) {
+    let msg = app_update_message(version);
+    for link in app.state::<crate::media::Links>().lock().unwrap().values() {
+        let _ = link.try_send(tokio_tungstenite::tungstenite::Message::text(msg.clone()));
+    }
+}
+
+pub fn app_update_message(version: &str) -> String {
+    serde_json::json!({ "type": "appUpdate", "version": version }).to_string()
+}
+
+/// A phone was plugged in: with **Update automatically** on, bring its app up to date.
+pub async fn phone_plugged_in(app: AppHandle) {
+    if auto_on(&app) && !cfg!(debug_assertions) {
+        update_phones(&app, false).await;
+    }
+}
+
+/// Installs the latest phone app on every phone on USB that runs an older one, one at a time. One
+/// phone failing doesn't stop the others. `retry_refused`: also try phones Android refused before.
+async fn update_phones(app: &AppHandle, retry_refused: bool) {
+    let phones = app.state::<Phones>();
+    let Ok(_running) = phones.running.try_lock() else { return };
+    let Some(latest) = phones.latest.lock().unwrap().clone() else { return };
+    let serials = app.state::<Mutex<crate::Status>>().lock().unwrap().phones.clone();
+    let adb = crate::adb::find_adb();
+    let mut errors = Vec::new();
+    let mut apk: Option<PathBuf> = None;
+    for serial in serials {
+        let key = (serial.clone(), latest.version.clone());
+        if !retry_refused && phones.refused.lock().unwrap().contains(&key) {
+            continue;
+        }
+        let (a, s) = (adb.clone(), serial.clone());
+        let (installed, model) = tauri::async_runtime::spawn_blocking(move || {
+            (crate::adb::installed_version(&a, &s), crate::adb::model(&a, &s))
+        })
+        .await
+        .unwrap_or((None, serial.clone()));
+        // A phone without the app, or with one we can't read, is left alone.
+        if !installed.is_some_and(|v| newer(&latest.version, &v)) {
+            continue;
+        }
+        crate::update(app, |s| s.updates.phone_busy = Some(format!("Updating {model}…")));
+        if apk.is_none() {
+            match download_apk(app, &latest).await {
+                Ok(path) => apk = Some(path),
+                Err(e) => {
+                    errors.push(format!("Couldn't download the phone app: {e}"));
+                    break;
+                }
+            }
+        }
+        let (a, s, path) = (adb.clone(), serial.clone(), apk.clone().unwrap());
+        let agent = app.state::<std::sync::Arc<crate::agent::Agent>>().inner().clone();
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            let result = crate::adb::install(&a, &s, &path);
+            // The install closed the app: open it again (it reconnects by itself).
+            crate::adb::open_deck(&a, &s, &agent.issue_code(crate::agent::Link::Usb));
+            result
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
+        if let Err(e) = result {
+            errors.push(format!("{model} couldn't be updated: {e}"));
+            phones.refused.lock().unwrap().insert(key);
+        }
+    }
+    crate::update(app, |s| {
+        s.updates.phone_busy = None;
+        s.updates.phone_errors = errors;
+    });
+}
+
+/// Downloads the phone app into the cache folder (once per version). Android checks the APK's
+/// signature when installing, so a damaged or swapped file is refused there.
+async fn download_apk(app: &AppHandle, latest: &PhoneRelease) -> Result<PathBuf, String> {
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("PocketDeck-{}.apk", latest.version));
+    if path.exists() {
+        return Ok(path);
+    }
+    let (latest, target) = (latest.clone(), path.clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut request = crate::icons::client_with_timeout(false, Duration::from_secs(600))
+            .get(&latest.url)
+            .header("Accept", "application/octet-stream")
+            .header("User-Agent", "PocketDeck");
+        if let Some(token) = &latest.token {
+            request = request.header("Authorization", &format!("Bearer {token}"));
+        }
+        let mut response = request.call().map_err(|e| e.to_string())?;
+        let partial = target.with_extension("part");
+        let mut file = std::fs::File::create(&partial).map_err(|e| e.to_string())?;
+        let mut body = response.body_mut().with_config().limit(200 * 1024 * 1024).reader();
+        std::io::copy(&mut body, &mut file).map_err(|e| e.to_string())?;
+        std::fs::rename(&partial, &target).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(path)
+}
+
+/// Whether version `a` is newer than `b` ("0.2.0" > "0.1.9"). Anything unreadable counts as not newer,
+/// so nothing gets installed on a guess.
+pub fn newer(a: &str, b: &str) -> bool {
+    let parse = |v: &str| -> Option<Vec<u64>> {
+        let parts: Vec<u64> = v.split('-').next()?.split('.').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+        (parts.len() == 3).then_some(parts)
+    };
+    matches!((parse(a), parse(b)), (Some(a), Some(b)) if a > b)
 }
 
 /// The latest release as the API describes it, and the token it took (none while the repo is public).
@@ -224,6 +389,15 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
     install(&app).await
 }
 
+/// **Update now** on a phone's page: every phone on USB with an older app, including ones refused before.
+#[tauri::command]
+pub async fn update_phones_now(app: AppHandle) {
+    if app.state::<Phones>().latest.lock().unwrap().is_none() {
+        check(&app).await;
+    }
+    update_phones(&app, true).await;
+}
+
 #[tauri::command]
 pub fn set_auto_update(app: AppHandle, on: bool) -> Result<(), String> {
     let marker = app.path().app_data_dir().map_err(|e| e.to_string())?.join(MANUAL);
@@ -239,6 +413,27 @@ pub fn set_auto_update(app: AppHandle, on: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compares_versions() {
+        assert!(newer("0.2.0", "0.1.9"));
+        assert!(newer("1.0.0", "0.9.9"));
+        assert!(newer("0.10.0", "0.9.0"));
+        assert!(!newer("0.1.0", "0.1.0"));
+        assert!(!newer("0.1.0", "0.2.0"));
+        assert!(!newer("0.2.0", "garbage"));
+        assert!(!newer("0.2", "0.1.0"));
+    }
+
+    #[test]
+    fn finds_the_phone_app_of_the_release() {
+        let release = serde_json::json!({"tag_name": "v0.2.0", "assets": [
+            {"name": "PocketDeck-0.2.0.apk", "url": "https://api.github.com/repos/o/r/releases/assets/3"},
+        ]});
+        let phone = phone_release(&release, None).unwrap();
+        assert_eq!((phone.version.as_str(), phone.url.as_str()), ("0.2.0", "https://api.github.com/repos/o/r/releases/assets/3"));
+        assert!(phone_release(&serde_json::json!({"tag_name": "v0.2.0", "assets": []}), None).is_none());
+    }
 
     #[test]
     fn finds_the_api_address_of_the_file_latest_json_names() {
