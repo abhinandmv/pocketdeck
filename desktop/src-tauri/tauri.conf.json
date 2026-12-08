@@ -41,5 +41,13 @@
     "macOS": {
       "entitlements": "Entitlements.plist"
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY5NDk5QTk1NzNBQzBEQTEKUldTaERheHpsWnBKYWJXa2w2RWllbUZoQS94YXpuSXYxVFNjL2dLTkU0U0hsMm1ldlJQSmFOSXMK",
+      "endpoints": [
+        "https://github.com/abhinandmv/pocketdeck/releases/latest/download/latest.json"
+      ]
+    }
   }
 }
