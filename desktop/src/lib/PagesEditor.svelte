@@ -1,6 +1,8 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
+  import { open } from "@tauri-apps/plugin-dialog";
   import { MEDIA_KEYS, MODIFIERS, SPECIAL_KEYS, fromKeyboardEvent, toIcon } from "./hotkeys";
+  import { PRESET_GROUPS, isMac } from "./presets";
 
   type Action =
     | { type: "openUrl"; url: string }
@@ -126,6 +128,30 @@
     }
   }
 
+  /** Fills the form from a ready-made Key (keeping where it goes). Saved only on "Save Key". */
+  function usePreset(value: string) {
+    const [g, i] = value.split(":").map(Number);
+    const preset = PRESET_GROUPS[g]?.presets[i];
+    if (!draft || !preset) return;
+    const { label, icon, color, action } = structuredClone(preset);
+    draft = { ...draft, label, icon, color, action, image: undefined };
+  }
+
+  /** Picks the app's file, so the Key launches exactly that app (names can be ambiguous). */
+  async function chooseApp() {
+    if (draft?.action.type !== "launchApp") return;
+    const path = await open({
+      multiple: false,
+      directory: false,
+      defaultPath: isMac ? "/Applications" : undefined,
+      filters: isMac ? [{ name: "Apps", extensions: ["app"] }] : [{ name: "Programs", extensions: ["exe", "lnk"] }],
+    });
+    if (typeof path !== "string" || draft?.action.type !== "launchApp") return;
+    draft.action.app = path;
+    if (!draft.label) draft.label = path.split(/[\\/]/).pop()!.replace(/\.(app|exe|lnk)$/i, "");
+    await useOwnIcon(true);
+  }
+
   async function pickImage(file: File | undefined) {
     if (!file || !draft) return;
     try {
@@ -219,6 +245,19 @@
 
       {#if draft}
         <form class="form" onsubmit={(e) => (e.preventDefault(), saveKey())}>
+          {#if !page.keys.some((k) => k.id === draft?.id)}
+            <label>
+              Ready-made Key
+              <select value="" onchange={(e) => usePreset(e.currentTarget.value)}>
+                <option value="">Start from scratch…</option>
+                {#each PRESET_GROUPS as group, g}
+                  <optgroup label={group.title}>
+                    {#each group.presets as preset, i}<option value="{g}:{i}">{preset.icon} {preset.name}</option>{/each}
+                  </optgroup>
+                {/each}
+              </select>
+            </label>
+          {/if}
           <label>Label <input bind:value={draft.label} maxlength="30" placeholder="Shown under the icon" /></label>
           {#if toggleIcon[draft.action.type]}
             <p class="muted small">Shows {toggleIcon[draft.action.type]}, and turns red and crossed out on the phone while muted.</p>
@@ -253,7 +292,13 @@
           {#if draft.action.type === "openUrl"}
             <label>Website <input bind:value={draft.action.url} placeholder="https://github.com" required onchange={() => useOwnIcon(true)} /></label>
           {:else if draft.action.type === "launchApp"}
-            <label>App name <input bind:value={draft.action.app} placeholder="Spotify" required onchange={() => useOwnIcon(true)} /></label>
+            <label>
+              App
+              <span class="app-row">
+                <input bind:value={draft.action.app} placeholder="Spotify, or choose the app" required onchange={() => useOwnIcon(true)} />
+                <button type="button" onclick={chooseApp}>Choose app…</button>
+              </span>
+            </label>
           {:else if draft.action.type === "shell"}
             <label>Command <input bind:value={draft.action.command} placeholder="open ~/Downloads" required /></label>
             <p class="muted small">Runs in your login shell. Red on the phone if it fails within 10 s.</p>
@@ -356,6 +401,14 @@
     height: 2.2rem;
     border-radius: 6px;
     object-fit: cover;
+  }
+  .app-row {
+    display: flex;
+    gap: 0.4rem;
+  }
+  .app-row input {
+    flex: 1;
+    min-width: 0;
   }
   .image-row, .modifiers {
     display: flex;

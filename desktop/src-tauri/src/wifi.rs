@@ -4,14 +4,14 @@
 use std::sync::{Arc, Mutex};
 
 use mdns_sd::{ServiceDaemon, ServiceInfo};
-use tauri::{async_runtime::JoinHandle, AppHandle, Manager};
+use tauri::{AppHandle, Manager, async_runtime::JoinHandle};
 use tokio::net::TcpListener;
 use tokio_rustls::{
+    TlsAcceptor,
     rustls::{
         self,
         pki_types::{CertificateDer, PrivateKeyDer},
     },
-    TlsAcceptor,
 };
 
 use crate::{agent::Agent, deck::WIFI_PORT};

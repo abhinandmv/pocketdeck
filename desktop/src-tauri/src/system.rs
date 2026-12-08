@@ -29,9 +29,12 @@ pub fn read() -> Option<Muted> {
 
 fn parse(settings: &str) -> Muted {
     let field = |name: &str| {
-        settings
-            .split(", ")
-            .find_map(|part| part.trim().strip_prefix(name)?.strip_prefix(':').map(str::to_string))
+        settings.split(", ").find_map(|part| {
+            part.trim()
+                .strip_prefix(name)?
+                .strip_prefix(':')
+                .map(str::to_string)
+        })
     };
     Muted {
         // macOS has no mic mute switch; an input level of 0 is what "muted" means here.
@@ -85,7 +88,10 @@ fn osascript(script: &str) -> Result<String, String> {
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
-        Err(format!("macOS refused: {}", String::from_utf8_lossy(&out.stderr).trim()))
+        Err(format!(
+            "macOS refused: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
     }
 }
 
@@ -95,12 +101,27 @@ mod tests {
 
     #[test]
     fn reads_volume_settings() {
-        let on = parse("output volume:60, input volume:100, alert volume:100, output muted:false\n");
-        assert_eq!(on, Muted { mic: false, speaker: false });
+        let on =
+            parse("output volume:60, input volume:100, alert volume:100, output muted:false\n");
+        assert_eq!(
+            on,
+            Muted {
+                mic: false,
+                speaker: false
+            }
+        );
         let off = parse("output volume:60, input volume:0, alert volume:100, output muted:true\n");
-        assert_eq!(off, Muted { mic: true, speaker: true });
+        assert_eq!(
+            off,
+            Muted {
+                mic: true,
+                speaker: true
+            }
+        );
         // "missing value" shows up when there's no input device: not muted, not a crash.
-        let odd = parse("output volume:missing value, input volume:missing value, output muted:missing value");
+        let odd = parse(
+            "output volume:missing value, input volume:missing value, output muted:missing value",
+        );
         assert_eq!(odd, Muted::default());
     }
 }

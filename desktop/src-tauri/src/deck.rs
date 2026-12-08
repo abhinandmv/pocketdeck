@@ -3,7 +3,7 @@
 use std::{net::IpAddr, sync::Arc, time::Duration};
 
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -13,15 +13,15 @@ use tokio::{
 };
 use tokio_rustls::TlsAcceptor;
 use tokio_tungstenite::tungstenite::{
+    Message,
     handshake::server::{ErrorResponse, Request, Response},
     http::StatusCode,
     protocol::WebSocketConfig,
-    Message,
 };
 
 use crate::{
     actions,
-    agent::{random_hex, Agent, Link},
+    agent::{Agent, Link, random_hex},
     pages::Pages,
     system::Muted,
 };
@@ -36,12 +36,16 @@ pub async fn serve_usb(app: AppHandle) {
     let listener = match TcpListener::bind(("127.0.0.1", USB_PORT)).await {
         Ok(l) => l,
         Err(e) => {
-            crate::update(&app, |s| s.server_error = Some(format!("Can't listen on port {USB_PORT}: {e}")));
+            crate::update(&app, |s| {
+                s.server_error = Some(format!("Can't listen on port {USB_PORT}: {e}"))
+            });
             return;
         }
     };
     loop {
-        let Ok((tcp, _)) = listener.accept().await else { continue };
+        let Ok((tcp, _)) = listener.accept().await else {
+            continue;
+        };
         tauri::async_runtime::spawn(handle(tcp, Link::Usb, app.clone()));
     }
 }
@@ -49,7 +53,9 @@ pub async fn serve_usb(app: AppHandle) {
 /// The Wi-Fi listener, reachable by anyone on the network: TLS first, then the same handling.
 pub async fn serve_wifi(app: AppHandle, listener: TcpListener, tls: TlsAcceptor) {
     loop {
-        let Ok((tcp, _)) = listener.accept().await else { continue };
+        let Ok((tcp, _)) = listener.accept().await else {
+            continue;
+        };
         let (app, tls) = (app.clone(), tls.clone());
         tauri::async_runtime::spawn(async move {
             if let Ok(Ok(stream)) = timeout(HANDSHAKE, tls.accept(tcp)).await {
@@ -86,7 +92,9 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(stream: S, link: Link, app: A
     if ws.send(Message::text(challenge.to_string())).await.is_err() {
         return;
     }
-    let Ok(Some(Ok(Message::Text(text)))) = timeout(HANDSHAKE, ws.next()).await else { return };
+    let Ok(Some(Ok(Message::Text(text)))) = timeout(HANDSHAKE, ws.next()).await else {
+        return;
+    };
     let Some((deck_id, reply)) = authenticate(&agent, link, &nonce, &text) else {
         let _ = ws.close(None).await;
         return;
@@ -112,7 +120,10 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(stream: S, link: Link, app: A
         }
     }
 
-    let conn = crate::Conn { deck: deck_id.clone(), link };
+    let conn = crate::Conn {
+        deck: deck_id.clone(),
+        link,
+    };
     crate::update(&app, |s| s.connected.push(conn.clone()));
     loop {
         tokio::select! {
@@ -166,7 +177,10 @@ fn press_of(text: &str) -> Option<String> {
     if msg["type"] != "press" {
         return None;
     }
-    msg["keyId"].as_str().filter(|id| id.len() <= 64).map(String::from)
+    msg["keyId"]
+        .as_str()
+        .filter(|id| id.len() <= 64)
+        .map(String::from)
 }
 
 async fn press(app: AppHandle, pages: Arc<Pages>, key_id: String, results: mpsc::Sender<String>) {
@@ -176,15 +190,22 @@ async fn press(app: AppHandle, pages: Arc<Pages>, key_id: String, results: mpsc:
         Some(k) => {
             let app = app.clone();
             tauri::async_runtime::spawn_blocking(move || actions::run(&app, &k.action))
-            .await
-            .unwrap_or_else(|_| Err("The Action crashed.".into()))
+                .await
+                .unwrap_or_else(|_| Err("The Action crashed.".into()))
         }
     };
-    if key.as_ref().is_some_and(|k| matches!(k.action, crate::pages::Action::MuteMic | crate::pages::Action::MuteSpeaker)) {
+    if key.as_ref().is_some_and(|k| {
+        matches!(
+            k.action,
+            crate::pages::Action::MuteMic | crate::pages::Action::MuteSpeaker
+        )
+    }) {
         crate::refresh_muted(&app).await; // show the new state now, not at the next check
     }
     if let Err(error) = &result {
-        let name = key.map(|k| if k.label.is_empty() { k.icon } else { k.label }).unwrap_or_default();
+        let name = key
+            .map(|k| if k.label.is_empty() { k.icon } else { k.label })
+            .unwrap_or_default();
         crate::log_error(&app, name, error.clone());
     }
     // Only whether it worked: error text names the command or URL, which the Deck must not learn.
@@ -193,7 +214,12 @@ async fn press(app: AppHandle, pages: Arc<Pages>, key_id: String, results: mpsc:
 }
 
 /// Accepts a `hello` with a valid proof, or a `pair` with a valid code (answered with `paired`).
-fn authenticate(agent: &Agent, link: Link, nonce: &str, text: &str) -> Option<(String, Option<String>)> {
+fn authenticate(
+    agent: &Agent,
+    link: Link,
+    nonce: &str,
+    text: &str,
+) -> Option<(String, Option<String>)> {
     let msg: Value = serde_json::from_str(text).ok()?;
     let deck_id = msg["deckId"].as_str()?;
     match msg["type"].as_str()? {
@@ -229,7 +255,10 @@ pub fn lan_ip() -> Option<IpAddr> {
 #[cfg(test)]
 mod tests {
     use super::authenticate;
-    use crate::agent::{tests::{sign, temp_agent}, Link};
+    use crate::agent::{
+        Link,
+        tests::{sign, temp_agent},
+    };
 
     #[test]
     fn pair_then_hello() {
@@ -242,11 +271,27 @@ mod tests {
         let token = reply["token"].as_str().unwrap();
         assert_eq!(reply["fingerprint"], agent.fingerprint.as_str());
 
-        let hello = format!(r#"{{"type":"hello","deckId":"d1","proof":"{}"}}"#, sign(token, Link::Usb, "n2"));
+        let hello = format!(
+            r#"{{"type":"hello","deckId":"d1","proof":"{}"}}"#,
+            sign(token, Link::Usb, "n2")
+        );
         assert!(authenticate(&agent, Link::Usb, "n2", &hello).is_some());
-        assert!(authenticate(&agent, Link::Wifi, "n2", &hello).is_none(), "USB proof on Wi-Fi");
-        assert!(authenticate(&agent, Link::Usb, "n2", r#"{"type":"hello","deckId":"d1","token":"x"}"#).is_none());
-        assert!(authenticate(&agent, Link::Usb, "n2", r#"{"type":"press","deckId":"d1"}"#).is_none());
+        assert!(
+            authenticate(&agent, Link::Wifi, "n2", &hello).is_none(),
+            "USB proof on Wi-Fi"
+        );
+        assert!(
+            authenticate(
+                &agent,
+                Link::Usb,
+                "n2",
+                r#"{"type":"hello","deckId":"d1","token":"x"}"#
+            )
+            .is_none()
+        );
+        assert!(
+            authenticate(&agent, Link::Usb, "n2", r#"{"type":"press","deckId":"d1"}"#).is_none()
+        );
         assert!(authenticate(&agent, Link::Usb, "n2", "not json").is_none());
     }
 }

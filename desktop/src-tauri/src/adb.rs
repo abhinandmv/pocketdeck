@@ -2,10 +2,10 @@
 
 use std::{
     collections::BTreeSet,
-    sync::Arc,
-    path::{Path, PathBuf},
     io::Write,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::Arc,
     time::Duration,
 };
 

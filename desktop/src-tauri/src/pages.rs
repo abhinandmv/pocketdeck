@@ -3,7 +3,7 @@
 use std::{collections::HashSet, fs, path::PathBuf, sync::Mutex};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Page {
@@ -33,13 +33,24 @@ pub struct Key {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Action {
-    OpenUrl { url: String },
-    LaunchApp { app: String },
-    Shell { command: String },
+    OpenUrl {
+        url: String,
+    },
+    LaunchApp {
+        app: String,
+    },
+    Shell {
+        command: String,
+    },
     /// `modifiers` from `MODIFIERS`; `key` is one character or a name from `NAMED_KEYS`.
-    Hotkey { modifiers: Vec<String>, key: String },
+    Hotkey {
+        modifiers: Vec<String>,
+        key: String,
+    },
     /// Handled on the Deck; the only Action a Deck ever learns about.
-    GoToPage { page: String },
+    GoToPage {
+        page: String,
+    },
     /// Live toggles: the Deck is told which one (to draw its state), never how it's done.
     MuteMic,
     MuteSpeaker,
@@ -49,10 +60,47 @@ pub const MODIFIERS: [&str; 4] = ["cmd", "ctrl", "alt", "shift"];
 
 /// Keys that aren't a single character. `actions::key_of` maps each of these.
 pub const NAMED_KEYS: [&str; 41] = [
-    "enter", "escape", "tab", "space", "backspace", "delete", "up", "down", "left", "right",
-    "home", "end", "pageup", "pagedown", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9",
-    "f10", "f11", "f12", "f13", "f14", "f15", "f16", "f17", "f18", "f19", "f20", "playpause",
-    "next", "previous", "volumeup", "volumedown", "mute", "capslock",
+    "enter",
+    "escape",
+    "tab",
+    "space",
+    "backspace",
+    "delete",
+    "up",
+    "down",
+    "left",
+    "right",
+    "home",
+    "end",
+    "pageup",
+    "pagedown",
+    "f1",
+    "f2",
+    "f3",
+    "f4",
+    "f5",
+    "f6",
+    "f7",
+    "f8",
+    "f9",
+    "f10",
+    "f11",
+    "f12",
+    "f13",
+    "f14",
+    "f15",
+    "f16",
+    "f17",
+    "f18",
+    "f19",
+    "f20",
+    "playpause",
+    "next",
+    "previous",
+    "volumeup",
+    "volumedown",
+    "mute",
+    "capslock",
 ];
 
 /// About 64 KiB of PNG once decoded: plenty for 128×128, and keeps the layout small.
@@ -72,7 +120,10 @@ impl Pages {
             .and_then(|b| serde_json::from_slice::<Vec<Page>>(&b).ok())
             .filter(|p| validate(p).is_ok())
             .unwrap_or_else(starter);
-        Pages { path, pages: Mutex::new(pages) }
+        Pages {
+            path,
+            pages: Mutex::new(pages),
+        }
     }
 
     pub fn all(&self) -> Vec<Page> {
@@ -90,7 +141,11 @@ impl Pages {
     /// The Key with this ID, if it still exists (the Deck may be showing an older layout).
     pub fn key(&self, id: &str) -> Option<Key> {
         let pages = self.pages.lock().unwrap();
-        pages.iter().flat_map(|p| &p.keys).find(|k| k.id == id).cloned()
+        pages
+            .iter()
+            .flat_map(|p| &p.keys)
+            .find(|k| k.id == id)
+            .cloned()
     }
 
     /// The `pages` message for Decks: what to draw, never what a Key does (ADR 0002).
@@ -143,22 +198,36 @@ pub fn validate(pages: &[Page]) -> Result<(), String> {
     }
     for page in pages {
         if !valid_id(&page.id) || page.name.trim().is_empty() || page.name.chars().count() > 30 {
-            return Err(format!("Page \"{}\" needs a name of up to 30 characters.", page.name));
+            return Err(format!(
+                "Page \"{}\" needs a name of up to 30 characters.",
+                page.name
+            ));
         }
         if !(1..=6).contains(&page.rows) || !(1..=8).contains(&page.cols) {
-            return Err(format!("Page \"{}\": rows must be 1–6 and columns 1–8.", page.name));
+            return Err(format!(
+                "Page \"{}\": rows must be 1–6 and columns 1–8.",
+                page.name
+            ));
         }
         let mut cells = HashSet::new();
         for key in &page.keys {
-            let name = if key.label.is_empty() { &key.icon } else { &key.label };
+            let name = if key.label.is_empty() {
+                &key.icon
+            } else {
+                &key.label
+            };
             if !valid_id(&key.id) || !key_ids.insert(key.id.as_str()) {
                 return Err(format!("Key \"{name}\" has a missing or repeated ID."));
             }
             if key.row >= page.rows || key.col >= page.cols || !cells.insert((key.row, key.col)) {
-                return Err(format!("Key \"{name}\" is outside the grid or on top of another Key."));
+                return Err(format!(
+                    "Key \"{name}\" is outside the grid or on top of another Key."
+                ));
             }
             if key.label.chars().count() > 30 || key.icon.chars().count() > 8 {
-                return Err(format!("Key \"{name}\": label up to 30 characters, icon up to 8."));
+                return Err(format!(
+                    "Key \"{name}\": label up to 30 characters, icon up to 8."
+                ));
             }
             if !is_color(&key.color) {
                 return Err(format!("Key \"{name}\": colour must look like #1f6feb."));
@@ -177,7 +246,9 @@ pub fn validate(pages: &[Page]) -> Result<(), String> {
                     let unique = modifiers.iter().collect::<HashSet<_>>().len() == modifiers.len();
                     let one_char = k.chars().count() == 1 && !k.chars().all(char::is_whitespace);
                     if !known || !unique || !(one_char || NAMED_KEYS.contains(&k.as_str())) {
-                        return Err(format!("Key \"{name}\" has a hotkey PocketDeck can't press."));
+                        return Err(format!(
+                            "Key \"{name}\" has a hotkey PocketDeck can't press."
+                        ));
                     }
                     k
                 }
@@ -232,9 +303,36 @@ fn starter() -> Vec<Page> {
         rows: 3,
         cols: 5,
         keys: vec![
-            key("github", 0, "GitHub", "🐙", "#24292f", Action::OpenUrl { url: "https://github.com".into() }),
-            key("terminal", 1, "Terminal", "💻", "#1f6feb", Action::LaunchApp { app: terminal.into() }),
-            key("hello", 2, "Say hi", "👋", "#8250df", Action::Shell { command: hello.into() }),
+            key(
+                "github",
+                0,
+                "GitHub",
+                "🐙",
+                "#24292f",
+                Action::OpenUrl {
+                    url: "https://github.com".into(),
+                },
+            ),
+            key(
+                "terminal",
+                1,
+                "Terminal",
+                "💻",
+                "#1f6feb",
+                Action::LaunchApp {
+                    app: terminal.into(),
+                },
+            ),
+            key(
+                "hello",
+                2,
+                "Say hi",
+                "👋",
+                "#8250df",
+                Action::Shell {
+                    command: hello.into(),
+                },
+            ),
         ],
     }]
 }
@@ -249,7 +347,16 @@ mod tests {
         validate(&pages).unwrap();
         let text = deck_view(&pages).to_string();
         assert!(text.contains("\"GitHub\""));
-        for secret in ["github.com", "say hi", "openUrl", "shell", "launchApp", "hotkey", "modifiers", "Terminal\"}"] {
+        for secret in [
+            "github.com",
+            "say hi",
+            "openUrl",
+            "shell",
+            "launchApp",
+            "hotkey",
+            "modifiers",
+            "Terminal\"}",
+        ] {
             assert!(!text.contains(secret), "Deck view leaks {secret}: {text}");
         }
     }
@@ -266,7 +373,9 @@ mod tests {
         assert!(validate(&outside).is_err());
 
         let mut dangling = ok.clone();
-        dangling[0].keys[0].action = Action::GoToPage { page: "nope".into() };
+        dangling[0].keys[0].action = Action::GoToPage {
+            page: "nope".into(),
+        };
         assert!(validate(&dangling).is_err());
 
         let mut colour = ok.clone();
@@ -274,13 +383,25 @@ mod tests {
         assert!(validate(&colour).is_err());
 
         let mut hotkey = ok.clone();
-        hotkey[0].keys[0].action = Action::Hotkey { modifiers: vec!["cmd".into(), "cmd".into()], key: "c".into() };
+        hotkey[0].keys[0].action = Action::Hotkey {
+            modifiers: vec!["cmd".into(), "cmd".into()],
+            key: "c".into(),
+        };
         assert!(validate(&hotkey).is_err(), "repeated modifier");
-        hotkey[0].keys[0].action = Action::Hotkey { modifiers: vec!["hyper".into()], key: "c".into() };
+        hotkey[0].keys[0].action = Action::Hotkey {
+            modifiers: vec!["hyper".into()],
+            key: "c".into(),
+        };
         assert!(validate(&hotkey).is_err(), "unknown modifier");
-        hotkey[0].keys[0].action = Action::Hotkey { modifiers: vec![], key: "launchmissiles".into() };
+        hotkey[0].keys[0].action = Action::Hotkey {
+            modifiers: vec![],
+            key: "launchmissiles".into(),
+        };
         assert!(validate(&hotkey).is_err(), "unknown key");
-        hotkey[0].keys[0].action = Action::Hotkey { modifiers: vec!["cmd".into(), "shift".into()], key: "4".into() };
+        hotkey[0].keys[0].action = Action::Hotkey {
+            modifiers: vec!["cmd".into(), "shift".into()],
+            key: "4".into(),
+        };
         validate(&hotkey).unwrap();
 
         let mut image = ok.clone();
@@ -288,11 +409,16 @@ mod tests {
         validate(&image).unwrap();
         image[0].keys[0].image = Some("https://example.com/x.png".into());
         assert!(validate(&image).is_err(), "not a data URL");
-        image[0].keys[0].image = Some(format!("data:image/png;base64,{}", "A".repeat(MAX_IMAGE_CHARS + 1)));
+        image[0].keys[0].image = Some(format!(
+            "data:image/png;base64,{}",
+            "A".repeat(MAX_IMAGE_CHARS + 1)
+        ));
         assert!(validate(&image).is_err(), "too big");
 
         let mut empty = ok.clone();
-        empty[0].keys[0].action = Action::Shell { command: "  ".into() };
+        empty[0].keys[0].action = Action::Shell {
+            command: "  ".into(),
+        };
         assert!(validate(&empty).is_err());
 
         assert!(validate(&[]).is_err());
@@ -301,13 +427,22 @@ mod tests {
     #[test]
     fn go_to_page_reaches_the_deck() {
         let mut pages = starter();
-        pages.push(Page { id: "two".into(), name: "Two".into(), rows: 3, cols: 5, keys: vec![] });
+        pages.push(Page {
+            id: "two".into(),
+            name: "Two".into(),
+            rows: 3,
+            cols: 5,
+            keys: vec![],
+        });
         pages[0].keys[0].action = Action::GoToPage { page: "two".into() };
         validate(&pages).unwrap();
         assert_eq!(deck_view(&pages)["pages"][0]["keys"][0]["goToPage"], "two");
         pages[0].keys[1].action = Action::MuteMic;
         validate(&pages).unwrap();
         assert_eq!(deck_view(&pages)["pages"][0]["keys"][1]["toggle"], "mic");
-        assert_eq!(serde_json::to_value(&Action::MuteSpeaker).unwrap(), json!({ "type": "muteSpeaker" }));
+        assert_eq!(
+            serde_json::to_value(&Action::MuteSpeaker).unwrap(),
+            json!({ "type": "muteSpeaker" })
+        );
     }
 }

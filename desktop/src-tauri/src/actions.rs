@@ -24,19 +24,22 @@ pub fn run(app: &AppHandle, action: &Action) -> Result<(), String> {
                 let _ = tx.send(hotkey(&modifiers, &key));
             })
             .map_err(|e| e.to_string())?;
-            rx.recv().unwrap_or_else(|_| Err("The hotkey didn't run.".into()))
+            rx.recv()
+                .unwrap_or_else(|_| Err("The hotkey didn't run.".into()))
         }
-        Action::OpenUrl { url } => {
-            tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| format!("Couldn't open {url}: {e}"))
-        }
+        Action::OpenUrl { url } => tauri_plugin_opener::open_url(url, None::<&str>)
+            .map_err(|e| format!("Couldn't open {url}: {e}")),
         Action::LaunchApp { app } => launch(app),
         Action::Shell { command } => shell(command),
         Action::GoToPage { .. } => Ok(()), // the Deck does this itself
         Action::MuteSpeaker => system::toggle_speaker(),
-        Action::MuteMic => system::toggle_mic(&app.path().app_data_dir().map_err(|e| e.to_string())?),
+        Action::MuteMic => {
+            system::toggle_mic(&app.path().app_data_dir().map_err(|e| e.to_string())?)
+        }
     }
 }
 
+/// `app` is a name ("Spotify") or a picked file's full path; `open -a` and `start` take both.
 fn launch(app: &str) -> Result<(), String> {
     let mut cmd = if cfg!(target_os = "macos") {
         let mut c = Command::new("open");
@@ -78,7 +81,7 @@ fn shell(command: &str) -> Result<(), String> {
                 return Err(match status.code() {
                     Some(code) => format!("\"{command}\" exited with code {code}."),
                     None => format!("\"{command}\" was stopped."),
-                })
+                });
             }
             Ok(None) if started.elapsed() < SHELL_WAIT => thread::sleep(Duration::from_millis(100)),
             Ok(None) => {
@@ -135,8 +138,26 @@ fn key_of(name: &str) -> Option<Key> {
     }
     if let Some(n) = name.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()) {
         const F: [Key; 20] = [
-            Key::F1, Key::F2, Key::F3, Key::F4, Key::F5, Key::F6, Key::F7, Key::F8, Key::F9, Key::F10,
-            Key::F11, Key::F12, Key::F13, Key::F14, Key::F15, Key::F16, Key::F17, Key::F18, Key::F19, Key::F20,
+            Key::F1,
+            Key::F2,
+            Key::F3,
+            Key::F4,
+            Key::F5,
+            Key::F6,
+            Key::F7,
+            Key::F8,
+            Key::F9,
+            Key::F10,
+            Key::F11,
+            Key::F12,
+            Key::F13,
+            Key::F14,
+            Key::F15,
+            Key::F16,
+            Key::F17,
+            Key::F18,
+            Key::F19,
+            Key::F20,
         ];
         return F.get(usize::from(n).checked_sub(1)?).copied();
     }

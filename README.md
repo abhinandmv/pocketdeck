@@ -2,7 +2,7 @@
 
 Turn an old Android phone into a Stream Deck–style panel of programmable keys for your computer, over USB or Wi-Fi. When you don't need the keys, the phone can show an ambient display (video loops, GIFs or images) instead.
 
-> **Status: early.** Working so far: connecting and pairing. Over USB, plugging in a phone opens the Deck app, which pairs and connects by itself; over Wi-Fi, scan a QR code once. The phone switches between USB and Wi-Fi on its own. Pages of Keys work too: set them up in the desktop app and press them on the phone. Keys can open websites and apps, run shell commands, press hotkeys (including media keys), switch Pages, and mute the mic or sound with a Key that shows the live state. Icons can be an emoji, your own image, or the app's or website's own icon. Ambient mode doesn't exist yet. The [protocol](docs/protocol.md) is a draft.
+> **Status: early.** Working so far: connecting and pairing. Over USB, plugging in a phone opens the Deck app, which pairs and connects by itself; over Wi-Fi, scan a QR code once. The phone switches between USB and Wi-Fi on its own. Pages of Keys work too: set them up in the desktop app and press them on the phone. Keys can open websites and apps, run shell commands, press hotkeys (including media keys), switch Pages, and mute the mic or sound with a Key that shows the live state. Icons can be an emoji, your own image, or the app's or website's own icon. Common Keys (mute, media controls, macOS shortcuts) can be added ready-made, and app Keys can point at the exact app file. Ambient mode doesn't exist yet. The [protocol](docs/protocol.md) is a draft.
 
 ## How it works
 

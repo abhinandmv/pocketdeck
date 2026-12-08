@@ -73,7 +73,10 @@ impl Agent {
     pub fn load(dir: PathBuf) -> Agent {
         let _ = fs::create_dir_all(&dir);
         // Kept across restarts: a new certificate would break every Wi-Fi Deck's pin.
-        let (cert_der, key_der) = match (fs::read(dir.join("cert.der")), fs::read(dir.join("key.der"))) {
+        let (cert_der, key_der) = match (
+            fs::read(dir.join("cert.der")),
+            fs::read(dir.join("key.der")),
+        ) {
             (Ok(c), Ok(k)) => (c, k),
             _ => {
                 let made = rcgen::generate_simple_self_signed(vec!["pocketdeck".to_string()])
@@ -108,7 +111,11 @@ impl Agent {
         let value = random_hex(16);
         let mut codes = self.codes.lock().unwrap();
         codes.retain(|c| c.expires > Instant::now());
-        codes.push(Code { value: value.clone(), link, expires: Instant::now() + code_lifetime(link) });
+        codes.push(Code {
+            value: value.clone(),
+            link,
+            expires: Instant::now() + code_lifetime(link),
+        });
         value
     }
 
@@ -116,7 +123,9 @@ impl Agent {
     pub fn pair(&self, code: &str, link: Link, deck_id: &str, name: &str) -> Option<String> {
         let redeemed = {
             let mut codes = self.codes.lock().unwrap();
-            let i = codes.iter().position(|c| same(c.value.as_bytes(), code.as_bytes()))?;
+            let i = codes
+                .iter()
+                .position(|c| same(c.value.as_bytes(), code.as_bytes()))?;
             let c = codes.remove(i);
             c.link == link && c.expires > Instant::now()
         };
@@ -126,8 +135,16 @@ impl Agent {
         let token = random_hex(32);
         let mut decks = self.decks.lock().unwrap();
         decks.retain(|d| d.id != deck_id);
-        let name = name.chars().filter(|c| !c.is_control()).take(60).collect::<String>();
-        decks.push(PairedDeck { id: deck_id.to_string(), name, token: token.clone() });
+        let name = name
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(60)
+            .collect::<String>();
+        decks.push(PairedDeck {
+            id: deck_id.to_string(),
+            name,
+            token: token.clone(),
+        });
         self.save(&decks);
         Some(token)
     }
@@ -136,9 +153,14 @@ impl Agent {
     /// given on one Link can't be replayed on the other.
     pub fn verify(&self, deck_id: &str, link: Link, nonce: &str, proof_hex: &str) -> bool {
         let decks = self.decks.lock().unwrap();
-        let Some(deck) = decks.iter().find(|d| d.id == deck_id) else { return false };
-        let Ok(proof) = hex::decode(proof_hex) else { return false };
-        let mut mac = Hmac::<Sha256>::new_from_slice(deck.token.as_bytes()).expect("HMAC takes any key length");
+        let Some(deck) = decks.iter().find(|d| d.id == deck_id) else {
+            return false;
+        };
+        let Ok(proof) = hex::decode(proof_hex) else {
+            return false;
+        };
+        let mut mac = Hmac::<Sha256>::new_from_slice(deck.token.as_bytes())
+            .expect("HMAC takes any key length");
         mac.update(proof_message(link, nonce).as_bytes());
         mac.verify_slice(&proof).is_ok()
     }
@@ -155,7 +177,13 @@ impl Agent {
 
     pub fn paired(&self) -> Vec<DeckInfo> {
         let decks = self.decks.lock().unwrap();
-        decks.iter().map(|d| DeckInfo { id: d.id.clone(), name: d.name.clone() }).collect()
+        decks
+            .iter()
+            .map(|d| DeckInfo {
+                id: d.id.clone(),
+                name: d.name.clone(),
+            })
+            .collect()
     }
 
     pub fn wifi_enabled(&self) -> bool {
@@ -221,16 +249,32 @@ pub mod tests {
     fn codes_are_single_use_and_tied_to_their_link() {
         let agent = temp_agent();
         let usb = agent.issue_code(Link::Usb);
-        assert!(agent.pair(&usb, Link::Wifi, "deck-1", "Phone").is_none(), "USB code used over Wi-Fi");
-        assert!(agent.pair(&usb, Link::Usb, "deck-1", "Phone").is_none(), "code reused after a failed try");
+        assert!(
+            agent.pair(&usb, Link::Wifi, "deck-1", "Phone").is_none(),
+            "USB code used over Wi-Fi"
+        );
+        assert!(
+            agent.pair(&usb, Link::Usb, "deck-1", "Phone").is_none(),
+            "code reused after a failed try"
+        );
 
         let usb = agent.issue_code(Link::Usb);
         assert!(agent.pair(&usb, Link::Usb, "deck-1", "Phone").is_some());
-        assert!(agent.pair(&usb, Link::Usb, "deck-1", "Phone").is_none(), "code reused");
-        assert!(agent.pair("made-up", Link::Usb, "deck-1", "Phone").is_none());
+        assert!(
+            agent.pair(&usb, Link::Usb, "deck-1", "Phone").is_none(),
+            "code reused"
+        );
+        assert!(
+            agent
+                .pair("made-up", Link::Usb, "deck-1", "Phone")
+                .is_none()
+        );
 
         let wifi = agent.issue_code(Link::Wifi);
-        assert!(agent.pair(&wifi, Link::Wifi, "bad id!", "Phone").is_none(), "unsafe Deck ID");
+        assert!(
+            agent.pair(&wifi, Link::Wifi, "bad id!", "Phone").is_none(),
+            "unsafe Deck ID"
+        );
     }
 
     #[test]
@@ -239,28 +283,44 @@ pub mod tests {
         let code = agent.issue_code(Link::Usb);
         agent.codes.lock().unwrap()[0].expires = Instant::now() - Duration::from_secs(1);
         assert!(agent.pair(&code, Link::Usb, "deck-1", "Phone").is_none());
-        assert!(code_lifetime(Link::Usb) <= Duration::from_secs(30), "USB codes must stay short-lived");
+        assert!(
+            code_lifetime(Link::Usb) <= Duration::from_secs(30),
+            "USB codes must stay short-lived"
+        );
     }
 
     #[test]
     fn proofs_check_token_link_and_pairing() {
         let agent = temp_agent();
-        let token = agent.pair(&agent.issue_code(Link::Usb), Link::Usb, "deck-1", "Phone").unwrap();
+        let token = agent
+            .pair(&agent.issue_code(Link::Usb), Link::Usb, "deck-1", "Phone")
+            .unwrap();
 
         assert!(agent.verify("deck-1", Link::Wifi, "n1", &sign(&token, Link::Wifi, "n1")));
-        assert!(!agent.verify("deck-1", Link::Usb, "n1", &sign(&token, Link::Wifi, "n1")), "cross-Link replay");
-        assert!(!agent.verify("deck-1", Link::Wifi, "n2", &sign(&token, Link::Wifi, "n1")), "old nonce");
+        assert!(
+            !agent.verify("deck-1", Link::Usb, "n1", &sign(&token, Link::Wifi, "n1")),
+            "cross-Link replay"
+        );
+        assert!(
+            !agent.verify("deck-1", Link::Wifi, "n2", &sign(&token, Link::Wifi, "n1")),
+            "old nonce"
+        );
         assert!(!agent.verify("deck-1", Link::Wifi, "n1", &sign("wrong", Link::Wifi, "n1")));
         assert!(!agent.verify("deck-2", Link::Wifi, "n1", &sign(&token, Link::Wifi, "n1")));
 
         agent.forget("deck-1");
-        assert!(!agent.verify("deck-1", Link::Wifi, "n1", &sign(&token, Link::Wifi, "n1")), "forgotten Deck");
+        assert!(
+            !agent.verify("deck-1", Link::Wifi, "n1", &sign(&token, Link::Wifi, "n1")),
+            "forgotten Deck"
+        );
     }
 
     #[test]
     fn identity_and_pairings_survive_a_restart() {
         let agent = temp_agent();
-        agent.pair(&agent.issue_code(Link::Usb), Link::Usb, "deck-1", "Phone").unwrap();
+        agent
+            .pair(&agent.issue_code(Link::Usb), Link::Usb, "deck-1", "Phone")
+            .unwrap();
         let again = Agent::load(agent.dir.clone());
         assert_eq!(again.fingerprint, agent.fingerprint);
         assert!(again.is_paired("deck-1"));
