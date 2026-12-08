@@ -13,7 +13,12 @@ export type Status = {
   errors: { at: number; key: string; error: string }[];
   ambient: Record<
     string,
-    { have: string[]; selected: string[]; settings: AmbientSettings | null }
+    {
+      have: string[];
+      selected: string[];
+      settings: AmbientSettings | null;
+      app_version: string | null;
+    }
   >;
 };
 

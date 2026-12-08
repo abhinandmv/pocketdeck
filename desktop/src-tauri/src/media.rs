@@ -224,6 +224,8 @@ pub struct DeckAmbient {
     pub selected: Vec<String>,
     /// None from a Deck too old to report them.
     pub settings: Option<AmbientSettings>,
+    /// The Deck's app version (e.g. "0.2.0"); None from one too old to report it.
+    pub app_version: Option<String>,
 }
 
 /// A Deck's Ambient settings, as in its report and the `settings` message. The Deck checks the
@@ -284,6 +286,16 @@ pub fn parse_report(msg: &serde_json::Value) -> DeckAmbient {
         have: names("items"),
         selected: names("selected"),
         settings: serde_json::from_value(msg["settings"].clone()).ok(),
+        // Shown in the window: only something that looks like a version.
+        app_version: msg["appVersion"]
+            .as_str()
+            .filter(|v| {
+                !v.is_empty()
+                    && v.len() <= 32
+                    && v.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || ".-+".contains(c))
+            })
+            .map(String::from),
     }
 }
 
@@ -481,6 +493,25 @@ mod tests {
         msg["type"] = json!("settings");
         assert_eq!(msg["idleMinutes"], 10);
         assert_eq!(msg["type"], "settings");
+    }
+
+    #[test]
+    fn reads_the_decks_app_version() {
+        assert_eq!(
+            parse_report(&json!({ "appVersion": "0.2.0" }))
+                .app_version
+                .as_deref(),
+            Some("0.2.0")
+        );
+        assert_eq!(
+            parse_report(&json!({})).app_version,
+            None,
+            "older phones don't report it"
+        );
+        assert_eq!(
+            parse_report(&json!({ "appVersion": "<script>" })).app_version,
+            None
+        );
     }
 
     #[test]

@@ -93,6 +93,7 @@ class AgentLink(
             JSONObject().put("type", "library")
                 .put("items", org.json.JSONArray(items.take(MAX_REPORTED)))
                 .put("selected", org.json.JSONArray(selected.take(MAX_REPORTED)))
+                .put("appVersion", BuildConfig.VERSION_NAME)
                 .put(
                     "settings",
                     JSONObject().put("mode", settings.mode.wire).put("idleMinutes", settings.idleMinutes)

@@ -232,6 +232,12 @@ async fn set_ambient(app: AppHandle, deck_id: String, names: Vec<String>) -> Res
     media::set_ambient(&app, &deck_id, names).await
 }
 
+/// This desktop app's version (from Cargo.toml, shared with the phone app).
+#[tauri::command]
+fn app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
 /// Stops the send to a phone; nothing half-sent is kept there.
 #[tauri::command]
 fn cancel_send(app: AppHandle, deck_id: String) {
@@ -309,6 +315,7 @@ pub fn run() {
             site_icon,
             set_ambient,
             cancel_send,
+            app_version,
             set_ambient_settings,
             library_items,
             library_add,

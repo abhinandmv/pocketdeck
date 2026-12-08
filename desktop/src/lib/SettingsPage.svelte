@@ -7,6 +7,10 @@
   let qr = $state<string | null>(null);
   let qrError = $state<string | null>(null);
   let pairedWhenShown = 0;
+  let version = $state<string | null>(null);
+  $effect(() => {
+    invoke<string>("app_version").then((v) => (version = v));
+  });
   let atLogin = $state<boolean | null>(null);
   let inMenuBar = $state<boolean | null>(null);
   let loginError = $state<string | null>(null);
@@ -98,6 +102,11 @@
     <b>Quit PocketDeck</b> there to stop it. Started at login, it opens without this window. With the menu-bar icon hidden, open
     PocketDeck again (Applications, Spotlight or the Dock) to bring this window back.
   </p>
+</section>
+
+<section>
+  <h2>About</h2>
+  <p class="muted">PocketDeck {version ?? "…"}</p>
 </section>
 
 <section>

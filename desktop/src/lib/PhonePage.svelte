@@ -55,6 +55,9 @@
     <h1>{deck.name}</h1>
     <span class="muted">{linkText(link)}</span>
   </header>
+  {#if link}
+    <p class="muted version">PocketDeck app {report?.app_version ?? "version unknown (update the phone app)"}</p>
+  {/if}
 
   <section>
     <h2>Ambient</h2>
@@ -134,6 +137,10 @@
   }
   header h1 {
     margin: 0;
+  }
+  .version {
+    margin: 0.3rem 0 0;
+    font-size: 0.85rem;
   }
   .row {
     display: flex;

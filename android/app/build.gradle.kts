@@ -3,6 +3,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// One version for both apps: the desktop app's, in desktop/src-tauri/Cargo.toml. versionCode must always
+// grow for Android to accept an update, so it's built from it: 1.2.3 → 10203.
+val pocketDeckVersion: String = Regex("(?m)^version\\s*=\\s*\"([^\"]+)\"")
+    .find(rootProject.file("../desktop/src-tauri/Cargo.toml").readText())!!.groupValues[1]
+val pocketDeckVersionCode: Int = pocketDeckVersion.substringBefore('-').split(".").map(String::toInt)
+    .let { (major, minor, patch) -> major * 10_000 + minor * 100 + patch }
+
 android {
     namespace = "dev.abhinandmv.pocketdeck"
     compileSdk = 37
@@ -11,8 +18,8 @@ android {
         applicationId = "dev.abhinandmv.pocketdeck"
         minSdk = 24 // Android 7: old phones are the whole point
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = pocketDeckVersionCode
+        versionName = pocketDeckVersion
     }
 
     buildFeatures {
