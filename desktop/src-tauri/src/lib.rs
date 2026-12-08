@@ -1,6 +1,7 @@
 mod actions;
 mod adb;
 mod agent;
+mod background;
 mod deck;
 mod icons;
 mod library;
@@ -236,12 +237,9 @@ pub fn run() {
         // Must stay the first plugin. A second launch (Dock, login item, double-click) can't get
         // the ports, so it quits and shows this copy's window instead.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            background::show(app)
         }))
+        .plugin(background::autostart_plugin())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(Mutex::new(Status::default()))
@@ -261,6 +259,7 @@ pub fn run() {
             app.manage(Arc::new(Pages::load(dir)));
             app.manage(agent.clone());
             let handle = app.handle().clone();
+            background::setup(&handle, &app.path().app_data_dir()?)?;
             update(&handle, |s| s.paired = agent.paired());
             tauri::async_runtime::spawn(deck::serve_usb(handle.clone()));
             tauri::async_runtime::spawn(watch_muted(handle.clone()));
@@ -284,8 +283,20 @@ pub fn run() {
             set_ambient,
             library_items,
             library_add,
-            library_delete
+            library_delete,
+            background::start_at_login,
+            background::set_start_at_login,
+            background::menu_bar_icon,
+            background::set_menu_bar_icon
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // macOS: clicking the Dock icon with the window hidden.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                background::show(app);
+            }
+            let _ = (app, event);
+        });
 }

@@ -7,6 +7,37 @@
   let qr = $state<string | null>(null);
   let qrError = $state<string | null>(null);
   let pairedWhenShown = 0;
+  let atLogin = $state<boolean | null>(null);
+  let inMenuBar = $state<boolean | null>(null);
+  let loginError = $state<string | null>(null);
+
+  $effect(() => {
+    invoke<boolean>("menu_bar_icon").then((on) => (inMenuBar = on));
+    invoke<boolean>("start_at_login").then(
+      (on) => (atLogin = on),
+      (e) => (loginError = String(e)),
+    );
+  });
+
+  async function toggleMenuBar() {
+    loginError = null;
+    try {
+      await invoke("set_menu_bar_icon", { on: !inMenuBar });
+      inMenuBar = !inMenuBar;
+    } catch (e) {
+      loginError = String(e);
+    }
+  }
+
+  async function toggleLogin() {
+    loginError = null;
+    try {
+      await invoke("set_start_at_login", { on: !atLogin });
+      atLogin = !atLogin;
+    } catch (e) {
+      loginError = String(e);
+    }
+  }
 
   // A new pairing means the QR code was used; it's single-use, so hide it.
   $effect(() => {
@@ -52,6 +83,24 @@
 </section>
 
 <section>
+  <h2>Running in the background</h2>
+  {#if loginError}<p class="error">{loginError}</p>{/if}
+  <label>
+    <input type="checkbox" checked={atLogin ?? false} disabled={atLogin === null} onchange={toggleLogin} />
+    Start at login
+  </label>
+  <label>
+    <input type="checkbox" checked={inMenuBar ?? false} disabled={inMenuBar === null} onchange={toggleMenuBar} />
+    Show in the menu bar
+  </label>
+  <p class="muted">
+    Closing this window keeps PocketDeck running, so your phones stay connected; it lives in the menu bar (the tray on Windows). Use
+    <b>Quit PocketDeck</b> there to stop it. Started at login, it opens without this window. With the menu-bar icon hidden, open
+    PocketDeck again (Applications, Spotlight or the Dock) to bring this window back.
+  </p>
+</section>
+
+<section>
   <h2>Recent problems</h2>
   {#if status.errors.length === 0}
     <p class="muted">Nothing has gone wrong lately. Keys that fail are listed here.</p>
@@ -65,6 +114,10 @@
 </section>
 
 <style>
+  label {
+    display: block;
+    margin: 0.3rem 0;
+  }
   .qr {
     background: white;
     display: inline-block;
