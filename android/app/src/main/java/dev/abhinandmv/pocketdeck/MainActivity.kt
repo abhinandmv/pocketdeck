@@ -29,7 +29,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.os.Build
 import android.view.WindowManager
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateMapOf
@@ -81,6 +85,7 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
         super.onCreate(savedInstanceState)
         // A Deck sits on the desk all day; the screen must not time out.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        fullScreen()
         takeUsbCode(intent)
         // The last layout, so the phone shows its Keys (greyed out) before it connects.
         pages.value = parsePages(prefs.getString("pages", null))
@@ -189,6 +194,25 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
         super.onNewIntent(intent)
         // If the app was in the background, onStart follows and connects instead.
         if (takeUsbCode(intent) && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) link.start()
+    }
+
+    /** Hides the status and navigation bars; a swipe from an edge shows them for a moment. */
+    private fun fullScreen() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= 28) {
+            // Draw into a notch or camera cutout too, so the edges aren't left as black bars.
+            window.attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    // Dialogs, the photo picker and the QR scanner can bring the bars back; hide them again.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) fullScreen()
     }
 
     override fun onStart() {
