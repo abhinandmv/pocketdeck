@@ -14,8 +14,6 @@
   let busy = $state(false);
   let note = $state<{ text: string; error?: boolean } | null>(null);
 
-  const EXTENSIONS = ["jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp", "mp4", "webm", "mkv", "3gp", "mov", "m4v"];
-
   async function loadLibrary() {
     library = await invoke<Item[]>("library_items");
   }
@@ -64,7 +62,7 @@
    * phone's library, and onto its screen, keeping whatever it already shows.
    */
   async function addFromComputer() {
-    const picked = await open({ multiple: true, directory: false, filters: [{ name: "Pictures and videos", extensions: EXTENSIONS }] });
+    const picked = await open({ multiple: true, directory: false }); // no type filter: macOS greys out pictures with one; library_add rejects what the phone can't show
     const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
     if (!paths.length) return;
     busy = true;

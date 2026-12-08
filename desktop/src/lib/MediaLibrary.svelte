@@ -5,8 +5,6 @@
   type Item = { name: string; path: string; size: number; video: boolean };
   type AddReport = { added: number; duplicates: number; problems: string[] };
 
-  const EXTENSIONS = ["jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp", "mp4", "webm", "mkv", "3gp", "mov", "m4v"];
-
   let items = $state<Item[]>([]);
   let busy = $state(false);
   let note = $state<{ text: string; error?: boolean } | null>(null);
@@ -29,7 +27,7 @@
   }
 
   async function add() {
-    const picked = await open({ multiple: true, directory: false, filters: [{ name: "Pictures and videos", extensions: EXTENSIONS }] });
+    const picked = await open({ multiple: true, directory: false }); // no type filter: macOS greys out pictures with one; library_add rejects what the phone can't show
     const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
     if (!paths.length) return;
     busy = true;
