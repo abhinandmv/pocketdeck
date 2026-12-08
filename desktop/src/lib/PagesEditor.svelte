@@ -280,7 +280,10 @@
             {/if}
           </div>
           {/if}
-          <label>Colour <input type="color" bind:value={draft.color} /></label>
+          <div class="field">
+            <span>Colour</span>
+            <input type="color" bind:value={draft.color} aria-label="Colour" />
+          </div>
           <label>
             When pressed
             <select value={draft.action.type} onchange={(e) => setActionType(e.currentTarget.value as Action["type"])}>
@@ -449,9 +452,16 @@
     border-radius: 6px;
     padding: 0.3rem 0.4rem;
   }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
   input[type="color"] {
     padding: 0;
     height: 2rem;
+    width: 3rem;
+    align-self: flex-start; /* only the swatch is clickable, not the whole row */
   }
   .primary {
     border-color: #3ddc84;
