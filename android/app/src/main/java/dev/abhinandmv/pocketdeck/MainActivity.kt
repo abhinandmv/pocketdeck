@@ -4,6 +4,31 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -24,6 +49,24 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
     private val muted = mutableStateOf(Muted())
     private val main = Handler(Looper.getMainLooper())
     private val link by lazy { AgentLink(pairing, Finder(this), this) }
+    private val ambient by lazy { mutableStateOf(AmbientSettings.load(this)) }
+    private val media by lazy { mutableStateOf(AmbientMedia.list(this)) }
+    private val copying = mutableStateOf<String?>(null)
+    /** When the computer went away (elapsedRealtime), or 0 while connected. */
+    private val awaySince = mutableLongStateOf(SystemClock.elapsedRealtime())
+
+    // The system photo picker where there is one, else the file picker: no storage permission needed.
+    private val pickMedia = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
+        if (uris.isEmpty()) return@registerForActivityResult
+        copying.value = "Copying ${uris.size}…"
+        lifecycleScope.launch(Dispatchers.IO) {
+            val result = AmbientMedia.replace(applicationContext, uris)
+            withContext(Dispatchers.Main) {
+                media.value = AmbientMedia.list(this@MainActivity)
+                copying.value = result.exceptionOrNull()?.let { "Couldn't copy: ${it.message}" }
+            }
+        }
+    }
 
     // The scanner asks for the camera itself; a refusal or Back gives null contents.
     private val scan = registerForActivityResult(ScanContract()) { result ->
@@ -39,14 +82,75 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
         takeUsbCode(intent)
         // The last layout, so the phone shows its Keys (greyed out) before it connects.
         pages.value = parsePages(prefs.getString("pages", null))
-        setContent {
-            DeckScreen(pages.value, connected.value, status.value, flashes, muted.value, ::press, ::scanQr)
+        setContent { Root() }
+    }
+
+    @Composable
+    private fun Root() {
+        var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+        var lastTouch by remember { mutableLongStateOf(now) }
+        var gearUntil by remember { mutableLongStateOf(0L) }
+        var showSettings by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(1_000)
+                now = SystemClock.elapsedRealtime()
+            }
+        }
+        // The sheet is its own window, so the touch watcher below never sees taps in it:
+        // opening or closing it counts as a touch.
+        LaunchedEffect(showSettings) {
+            now = SystemClock.elapsedRealtime()
+            lastTouch = now
+        }
+        val settings = ambient.value
+        val away = awaySince.longValue
+        val showAmbient = !showSettings && shouldShowAmbient(settings, now, lastTouch, away)
+
+        Box(
+            Modifier.fillMaxSize().pointerInput(Unit) {
+                // Watches every touch (without taking it) to reset the idle timer.
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(PointerEventPass.Initial)
+                        now = SystemClock.elapsedRealtime()
+                        lastTouch = now
+                    }
+                }
+            },
+        ) {
+            DeckScreen(pages.value, connected.value, status.value, flashes, muted.value, ::press, ::scanQr) { showSettings = true }
+            if (showAmbient) {
+                AmbientScreen(
+                    media.value,
+                    settings,
+                    // Takes the waking tap, so it never presses the Key underneath.
+                    Modifier.clickable(remember { MutableInteractionSource() }, indication = null) {
+                        if (settings.mode == DisplayMode.AMBIENT_ONLY) gearUntil = SystemClock.elapsedRealtime() + 5_000
+                    },
+                )
+                if (now < gearUntil) SettingsButton({ showSettings = true }, Modifier.align(Alignment.TopEnd).padding(8.dp))
+            }
+        }
+        if (showSettings) {
+            SettingsSheet(
+                settings,
+                media.value.size,
+                copying.value,
+                onChange = { ambient.value = it; it.save(this) },
+                onChooseMedia = { pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
+                onClearMedia = { AmbientMedia.clear(this); media.value = emptyList() },
+                onPair = { showSettings = false; scanQr() },
+                onDismiss = { showSettings = false },
+            )
         }
     }
 
     override fun status(text: String, connected: Link?) {
         status.value = text
         this.connected.value = connected
+        if (connected != null) awaySince.longValue = 0L
+        else if (awaySince.longValue == 0L) awaySince.longValue = SystemClock.elapsedRealtime()
     }
 
     override fun pages(json: String) {

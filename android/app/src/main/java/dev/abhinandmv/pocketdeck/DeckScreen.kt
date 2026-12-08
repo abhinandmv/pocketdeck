@@ -106,6 +106,7 @@ fun DeckScreen(
     muted: Muted,
     onPress: (DeckKey) -> Unit,
     onPair: () -> Unit,
+    onSettings: () -> Unit,
 ) {
     val view = LocalView.current
     val scope = rememberCoroutineScope()
@@ -117,6 +118,7 @@ fun DeckScreen(
             TextButton(onClick = onPair, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
                 Text("Pair over Wi-Fi", color = Color.Gray)
             }
+            SettingsButton(onSettings, Modifier.align(Alignment.TopEnd).padding(8.dp))
             return@Box
         }
         Column(Modifier.fillMaxSize()) {
@@ -129,6 +131,7 @@ fun DeckScreen(
                     Spacer(Modifier.weight(1f))
                     Text(if (connected == Link.USB) "USB" else "Wi-Fi", color = Color.Gray, fontSize = 11.sp)
                 }
+                SettingsButton(onSettings)
             }
             HorizontalPager(pager, Modifier.weight(1f).alpha(if (connected != null) 1f else 0.3f)) { index ->
                 PageGrid(pages[index], flashes, muted) { key ->
@@ -138,6 +141,14 @@ fun DeckScreen(
                 }
             }
         }
+    }
+}
+
+/** ⚙: opens display and Ambient settings. */
+@Composable
+fun SettingsButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    TextButton(onClick = onClick, modifier = modifier.semantics { contentDescription = "Settings" }) {
+        Text("⚙", color = Color.Gray, fontSize = 20.sp)
     }
 }
 

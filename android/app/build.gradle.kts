@@ -38,4 +38,8 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.12.4")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    // Coil 3.7 needs compileSdk 37.1 too (same reason as the BOM pin above).
+    implementation("io.coil-kt.coil3:coil-compose:3.6.3")
+    implementation("io.coil-kt.coil3:coil-gif:3.6.3")
+    testImplementation("junit:junit:4.13.2")
 }
