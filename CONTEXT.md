@@ -45,5 +45,13 @@ The Deck shows full-screen decorative media (a video loop, GIF or image) instead
 _Avoid_: Live wallpaper, screensaver, idle mode
 
 **Ambient media**:
-A video, GIF or image stored on the Deck for Ambient mode to show.
+A picture, GIF or video that Ambient mode can show.
 _Avoid_: Wallpaper, background
+
+**Media library**:
+All the Ambient media one device keeps until it's deleted; the Deck and the Agent each have their own.
+_Avoid_: Gallery, uploads, set
+
+**Ambient selection**:
+The items in a Deck's Media library that its Ambient mode shows; the Deck owns it, and the Agent can change it.
+_Avoid_: Playlist, active set, wallpaper
