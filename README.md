@@ -2,7 +2,7 @@
 
 Turn an old Android phone into a Stream Deck–style panel of programmable keys for your computer, over USB or Wi-Fi. When you don't need the keys, the phone can show an ambient display (video loops, GIFs or images) instead.
 
-> **Status: early.** Working so far: connecting and pairing. Over USB, plugging in a phone opens the Deck app, which pairs and connects by itself; over Wi-Fi, scan a QR code once. The phone switches between USB and Wi-Fi on its own. Pages of Keys work too: set them up in the desktop app and press them on the phone. Hotkeys, image icons and Ambient mode don't exist yet. The [protocol](docs/protocol.md) is a draft.
+> **Status: early.** Working so far: connecting and pairing. Over USB, plugging in a phone opens the Deck app, which pairs and connects by itself; over Wi-Fi, scan a QR code once. The phone switches between USB and Wi-Fi on its own. Pages of Keys work too: set them up in the desktop app and press them on the phone. Keys can open websites and apps, run shell commands, press hotkeys (including media keys), switch Pages, and mute the mic or sound with a Key that shows the live state. Icons can be an emoji, your own image, or the app's or website's own icon. Ambient mode doesn't exist yet. The [protocol](docs/protocol.md) is a draft.
 
 ## How it works
 
@@ -69,6 +69,8 @@ If Gradle complains about the Java version, point `JAVA_HOME` at a JDK 17–21, 
 1. Install the Deck app on the phone (above) and leave the phone plugged in.
 2. Start the desktop app (`npm run tauri dev`).
 3. Within a couple of seconds the desktop app runs `adb reverse`, opens the Deck app on the phone and pairs it, and both show it as connected over USB.
+
+**Hotkeys on macOS** need the Accessibility permission: the first hotkey Key you press opens the prompt (System Settings → Privacy & Security → Accessibility). Until it's allowed, hotkey Keys flash red.
 
 **Over Wi-Fi** (phone and computer on the same network)
 

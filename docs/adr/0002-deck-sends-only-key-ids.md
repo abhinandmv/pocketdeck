@@ -8,5 +8,6 @@ The same reasoning sets how a Deck proves who it is: each Deck has its own token
 
 - The Agent's configuration is the single source of truth; the Pages a Deck receives are for display only, and their Actions are never trusted back from the Deck.
 - "Go to Page" is the one Action a Deck performs itself, since it never touches the computer.
+- A Deck may learn *which* live toggle a Key is (`mic`, `speaker`) so it can draw its state, but never how the Agent carries it out, and never error text (which can name commands or URLs).
 - Every Deck connection, over USB or Wi-Fi, must prove it holds its token; USB is not trusted just because it is a cable.
 - One token per Deck, so "Forget" cuts off a lost phone without re-pairing the others.

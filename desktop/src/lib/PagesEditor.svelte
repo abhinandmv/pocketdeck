@@ -1,18 +1,28 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
+  import { MEDIA_KEYS, MODIFIERS, SPECIAL_KEYS, fromKeyboardEvent, toIcon } from "./hotkeys";
 
   type Action =
     | { type: "openUrl"; url: string }
     | { type: "launchApp"; app: string }
     | { type: "shell"; command: string }
+    | { type: "hotkey"; modifiers: string[]; key: string }
+    | { type: "muteMic" }
+    | { type: "muteSpeaker" }
     | { type: "goToPage"; page: string };
-  type Key = { id: string; row: number; col: number; label: string; icon: string; color: string; action: Action };
+  type Key = {
+    id: string; row: number; col: number; label: string; icon: string; color: string;
+    image?: string; action: Action;
+  };
   type Page = { id: string; name: string; rows: number; cols: number; keys: Key[] };
 
   const actionLabels: Record<Action["type"], string> = {
     openUrl: "Open a website",
     launchApp: "Open an app",
     shell: "Run a shell command",
+    hotkey: "Press a hotkey",
+    muteMic: "Mute / unmute the microphone",
+    muteSpeaker: "Mute / unmute the sound",
     goToPage: "Go to another Page",
   };
 
@@ -20,6 +30,11 @@
   let current = $state(0);
   let draft = $state<Key | null>(null);
   let error = $state<string | null>(null);
+  let recording = $state(false);
+  let fetchingIcon = $state(false);
+
+  /** What the phone draws for a toggle Key (it adds the muted look itself). */
+  const toggleIcon: Partial<Record<Action["type"], string>> = { muteMic: "🎙️", muteSpeaker: "🔊" };
 
   const page = $derived(pages[current]);
 
@@ -58,11 +73,67 @@
   function setActionType(type: Action["type"]) {
     if (!draft) return;
     const other = pages.find((p) => p.id !== page.id)?.id ?? page.id;
+    if ((type === "muteMic" || type === "muteSpeaker") && !draft.label) draft.label = type === "muteMic" ? "Mic" : "Sound";
     draft.action =
       type === "openUrl" ? { type, url: "" } :
       type === "launchApp" ? { type, app: "" } :
       type === "shell" ? { type, command: "" } :
+      type === "hotkey" ? { type, modifiers: [], key: "" } :
+      type === "muteMic" || type === "muteSpeaker" ? { type } :
       { type, page: other };
+  }
+
+  /** While recording, the next non-modifier key press becomes the hotkey. */
+  function record(e: KeyboardEvent) {
+    if (!recording || draft?.action.type !== "hotkey") return;
+    e.preventDefault();
+    const hotkey = fromKeyboardEvent(e);
+    if (!hotkey) return; // a modifier on its own: wait for the rest
+    draft.action.modifiers = hotkey.modifiers;
+    draft.action.key = hotkey.key;
+    recording = false;
+  }
+
+  function toggleModifier(name: string, on: boolean) {
+    if (draft?.action.type !== "hotkey") return;
+    const rest = draft.action.modifiers.filter((m) => m !== name);
+    draft.action.modifiers = on ? [...rest, name] : rest;
+  }
+
+  /**
+   * Uses the app's or website's own icon. `auto` is the quiet version run when the app or
+   * address is filled in: it only acts on a Key still showing the default ⭐ with no image,
+   * and stays silent if no icon is found.
+   */
+  async function useOwnIcon(auto = false) {
+    const action = draft?.action;
+    if (!draft || !action || fetchingIcon) return;
+    if (auto && (draft.image || draft.icon !== "⭐")) return;
+    const [command, arg] =
+      action.type === "openUrl" ? ["site_icon", { url: action.url }] :
+      action.type === "launchApp" ? ["app_icon", { app: action.app }] : [null, null];
+    if (!command || !Object.values(arg!)[0]) return;
+    fetchingIcon = true;
+    const forKey = draft.id;
+    try {
+      const icon = await toIcon(await invoke<string>(command, arg!));
+      if (draft?.id === forKey) draft.image = icon; // the user may have moved on to another Key
+      error = null;
+    } catch (e) {
+      if (!auto) error = e instanceof Error ? e.message : String(e);
+    } finally {
+      fetchingIcon = false;
+    }
+  }
+
+  async function pickImage(file: File | undefined) {
+    if (!file || !draft) return;
+    try {
+      draft.image = await toIcon(file);
+      error = null;
+    } catch (e) {
+      error = e instanceof Error ? e.message : "Couldn't read that image.";
+    }
   }
 
   async function saveKey() {
@@ -99,6 +170,8 @@
   }
 </script>
 
+<svelte:window onkeydown={record} />
+
 <section>
   <h2>Pages</h2>
   {#if error}<p class="error">{error}</p>{/if}
@@ -130,8 +203,11 @@
               onclick={() => editCell(row, col)}
               aria-label={key ? `Edit ${key.label || key.icon}` : `Add a Key at row ${row + 1}, column ${col + 1}`}
             >
-              {#if key}
-                <span class="icon">{key.icon}</span>
+              {#if key?.image}
+                <img class="icon-img" src={key.image} alt="" />
+                <span class="label">{key.label}</span>
+              {:else if key}
+                <span class="icon">{toggleIcon[key.action.type] ?? key.icon}</span>
                 <span class="label">{key.label}</span>
               {:else}
                 <span class="muted">+</span>
@@ -144,7 +220,27 @@
       {#if draft}
         <form class="form" onsubmit={(e) => (e.preventDefault(), saveKey())}>
           <label>Label <input bind:value={draft.label} maxlength="30" placeholder="Shown under the icon" /></label>
-          <label>Icon <input bind:value={draft.icon} maxlength="8" placeholder="An emoji" /></label>
+          {#if toggleIcon[draft.action.type]}
+            <p class="muted small">Shows {toggleIcon[draft.action.type]}, and turns red and crossed out on the phone while muted.</p>
+          {:else}
+          <label>Icon <input bind:value={draft.icon} maxlength="8" placeholder="An emoji" disabled={!!draft.image} /></label>
+          <div class="image-row">
+            {#if draft.image}
+              <img class="icon-img" src={draft.image} alt="Current icon" />
+              <button type="button" onclick={() => draft && (draft.image = undefined)}>Remove image</button>
+            {:else}
+              <label class="file">
+                Or use an image
+                <input type="file" accept="image/*" onchange={(e) => pickImage(e.currentTarget.files?.[0])} />
+              </label>
+            {/if}
+            {#if draft.action.type === "openUrl" || draft.action.type === "launchApp"}
+              <button type="button" onclick={() => useOwnIcon()} disabled={fetchingIcon}>
+                {fetchingIcon ? "Getting icon…" : draft.action.type === "openUrl" ? "Use the site's icon" : "Use the app's icon"}
+              </button>
+            {/if}
+          </div>
+          {/if}
           <label>Colour <input type="color" bind:value={draft.color} /></label>
           <label>
             When pressed
@@ -155,13 +251,42 @@
             </select>
           </label>
           {#if draft.action.type === "openUrl"}
-            <label>Website <input bind:value={draft.action.url} placeholder="https://github.com" required /></label>
+            <label>Website <input bind:value={draft.action.url} placeholder="https://github.com" required onchange={() => useOwnIcon(true)} /></label>
           {:else if draft.action.type === "launchApp"}
-            <label>App name <input bind:value={draft.action.app} placeholder="Spotify" required /></label>
+            <label>App name <input bind:value={draft.action.app} placeholder="Spotify" required onchange={() => useOwnIcon(true)} /></label>
           {:else if draft.action.type === "shell"}
             <label>Command <input bind:value={draft.action.command} placeholder="open ~/Downloads" required /></label>
             <p class="muted small">Runs in your login shell. Red on the phone if it fails within 10 s.</p>
-          {:else}
+          {:else if draft.action.type === "hotkey"}
+            {@const hk = draft.action}
+            <button type="button" class:primary={recording} onclick={() => (recording = !recording)}>
+              {recording ? "Press the keys now… (click to stop)" : "Record a hotkey"}
+            </button>
+            <div class="modifiers">
+              {#each MODIFIERS as [name, text]}
+                <label class="check">
+                  <input type="checkbox" checked={hk.modifiers.includes(name)} onchange={(e) => toggleModifier(name, e.currentTarget.checked)} />
+                  {text}
+                </label>
+              {/each}
+            </div>
+            <label>
+              Key
+              <select value={hk.key.length > 1 ? hk.key : "char"} onchange={(e) => (hk.key = e.currentTarget.value === "char" ? "" : e.currentTarget.value)}>
+                <option value="char">A letter, digit or symbol…</option>
+                <optgroup label="Media">
+                  {#each MEDIA_KEYS as [value, text]}<option {value}>{text}</option>{/each}
+                </optgroup>
+                <optgroup label="Other keys">
+                  {#each SPECIAL_KEYS as [value, text]}<option {value}>{text}</option>{/each}
+                </optgroup>
+              </select>
+            </label>
+            {#if hk.key.length <= 1}
+              <input bind:value={hk.key} maxlength="1" placeholder="e.g. c" required aria-label="Character" />
+            {/if}
+            <p class="muted small">⌘Tab, ⌘Space and similar can't be recorded: tick them by hand.</p>
+          {:else if draft.action.type === "goToPage"}
             <label>
               Page
               <select bind:value={draft.action.page}>
@@ -225,6 +350,26 @@
   }
   .icon {
     font-size: 1.6rem;
+  }
+  .icon-img {
+    width: 2.2rem;
+    height: 2.2rem;
+    border-radius: 6px;
+    object-fit: cover;
+  }
+  .image-row, .modifiers {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .form label.check {
+    flex-direction: row;
+    align-items: center;
+    font-size: 0.85rem;
+  }
+  .file input {
+    font-size: 0.8rem;
   }
   .label {
     font-size: 0.75rem;

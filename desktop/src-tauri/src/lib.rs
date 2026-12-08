@@ -2,21 +2,24 @@ mod actions;
 mod adb;
 mod agent;
 mod deck;
+mod icons;
 mod pages;
+mod system;
 mod wifi;
 
 use std::{
     sync::{Arc, Mutex},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use qrcode::{render::svg, QrCode};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use agent::{Agent, DeckInfo, Link};
 use pages::{Page, Pages};
+use system::Muted;
 
 /// What the window shows. Sent to it as a `status` event whenever it changes.
 /// Holds no secrets: tokens and codes never reach the window except the QR being shown.
@@ -117,6 +120,37 @@ fn save_pages(
     Ok(())
 }
 
+/// Re-reads mic and speaker mute and tells connected Decks if it changed.
+pub async fn refresh_muted(app: &AppHandle) {
+    let now = tauri::async_runtime::spawn_blocking(system::read).await.ok().flatten();
+    app.state::<watch::Sender<Option<Muted>>>().send_if_modified(|old| {
+        let changed = *old != now;
+        *old = now;
+        changed
+    });
+}
+
+/// Mute can change from the keyboard or another app, so check about once a second while
+/// any Deck is connected (each check is one short osascript run).
+async fn watch_muted(app: AppHandle) {
+    loop {
+        if !app.state::<Mutex<Status>>().lock().unwrap().connected.is_empty() {
+            refresh_muted(&app).await;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+#[tauri::command]
+async fn app_icon(app: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || icons::app_icon(&app)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn site_icon(url: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || icons::site_icon(&url)).await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn forget(app: AppHandle, agent: tauri::State<Arc<Agent>>, deck_id: String) {
     agent.forget(&deck_id); // its open connection closes at its next ping
@@ -130,6 +164,7 @@ pub fn run() {
         .manage(Mutex::new(Status::default()))
         .manage(Mutex::new(None::<wifi::Running>))
         .manage(broadcast::channel::<()>(4).0)
+        .manage(watch::channel(None::<Muted>).0)
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let agent = Arc::new(Agent::load(dir.clone()));
@@ -138,6 +173,7 @@ pub fn run() {
             let handle = app.handle().clone();
             update(&handle, |s| s.paired = agent.paired());
             tauri::async_runtime::spawn(deck::serve_usb(handle.clone()));
+            tauri::async_runtime::spawn(watch_muted(handle.clone()));
             tauri::async_runtime::spawn(adb::watch(handle.clone(), agent.clone()));
             if agent.wifi_enabled() {
                 tauri::async_runtime::spawn(async move {
@@ -146,7 +182,9 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![status, set_wifi, wifi_pairing_qr, forget, get_pages, save_pages])
+        .invoke_handler(tauri::generate_handler![
+            status, set_wifi, wifi_pairing_qr, forget, get_pages, save_pages, app_icon, site_icon
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

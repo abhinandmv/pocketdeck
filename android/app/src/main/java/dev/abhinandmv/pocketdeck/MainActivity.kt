@@ -21,6 +21,7 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
     private val connected = mutableStateOf<Link?>(null)
     private val pages = mutableStateOf<List<DeckPage>>(emptyList())
     private val flashes = mutableStateMapOf<String, Color>()
+    private val muted = mutableStateOf(Muted())
     private val main = Handler(Looper.getMainLooper())
     private val link by lazy { AgentLink(pairing, Finder(this), this) }
 
@@ -39,7 +40,7 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
         // The last layout, so the phone shows its Keys (greyed out) before it connects.
         pages.value = parsePages(prefs.getString("pages", null))
         setContent {
-            DeckScreen(pages.value, connected.value, status.value, flashes, ::press, ::scanQr)
+            DeckScreen(pages.value, connected.value, status.value, flashes, muted.value, ::press, ::scanQr)
         }
     }
 
@@ -50,7 +51,13 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
 
     override fun pages(json: String) {
         pages.value = parsePages(json)
+        // shortcut: with images the layout can be a few hundred KB, which SharedPreferences copes with
+        // but isn't meant for; move it to a file if layouts grow (many Pages of images).
         prefs.edit().putString("pages", json).apply()
+    }
+
+    override fun muted(muted: Muted) {
+        this.muted.value = muted
     }
 
     override fun result(keyId: String, ok: Boolean) {

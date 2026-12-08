@@ -24,6 +24,9 @@ pub struct Key {
     pub icon: String,
     /// `#rrggbb`
     pub color: String,
+    /// A 128×128 PNG as a `data:` URL, drawn instead of `icon` when set. The editor makes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
     pub action: Action,
 }
 
@@ -33,9 +36,27 @@ pub enum Action {
     OpenUrl { url: String },
     LaunchApp { app: String },
     Shell { command: String },
+    /// `modifiers` from `MODIFIERS`; `key` is one character or a name from `NAMED_KEYS`.
+    Hotkey { modifiers: Vec<String>, key: String },
     /// Handled on the Deck; the only Action a Deck ever learns about.
     GoToPage { page: String },
+    /// Live toggles: the Deck is told which one (to draw its state), never how it's done.
+    MuteMic,
+    MuteSpeaker,
 }
+
+pub const MODIFIERS: [&str; 4] = ["cmd", "ctrl", "alt", "shift"];
+
+/// Keys that aren't a single character. `actions::key_of` maps each of these.
+pub const NAMED_KEYS: [&str; 41] = [
+    "enter", "escape", "tab", "space", "backspace", "delete", "up", "down", "left", "right",
+    "home", "end", "pageup", "pagedown", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9",
+    "f10", "f11", "f12", "f13", "f14", "f15", "f16", "f17", "f18", "f19", "f20", "playpause",
+    "next", "previous", "volumeup", "volumedown", "mute", "capslock",
+];
+
+/// About 64 KiB of PNG once decoded: plenty for 128×128, and keeps the layout small.
+const MAX_IMAGE_CHARS: usize = 90_000;
 
 pub struct Pages {
     path: PathBuf,
@@ -91,8 +112,14 @@ fn deck_view(pages: &[Page]) -> Value {
                         "id": k.id, "row": k.row, "col": k.col,
                         "label": k.label, "icon": k.icon, "color": k.color,
                     });
-                    if let Action::GoToPage { page } = &k.action {
-                        key["goToPage"] = json!(page);
+                    if let Some(image) = &k.image {
+                        key["image"] = json!(image);
+                    }
+                    match &k.action {
+                        Action::GoToPage { page } => key["goToPage"] = json!(page),
+                        Action::MuteMic => key["toggle"] = json!("mic"),
+                        Action::MuteSpeaker => key["toggle"] = json!("speaker"),
+                        _ => {}
                     }
                     key
                 })
@@ -136,10 +163,27 @@ pub fn validate(pages: &[Page]) -> Result<(), String> {
             if !is_color(&key.color) {
                 return Err(format!("Key \"{name}\": colour must look like #1f6feb."));
             }
+            if let Some(image) = &key.image {
+                let data = image.strip_prefix("data:image/png;base64,").unwrap_or("");
+                let base64 = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=');
+                if data.is_empty() || data.len() > MAX_IMAGE_CHARS || !data.chars().all(base64) {
+                    return Err(format!("Key \"{name}\": the image must be a small PNG."));
+                }
+            }
             let target = match &key.action {
                 Action::OpenUrl { url } => url,
+                Action::Hotkey { modifiers, key: k } => {
+                    let known = modifiers.iter().all(|m| MODIFIERS.contains(&m.as_str()));
+                    let unique = modifiers.iter().collect::<HashSet<_>>().len() == modifiers.len();
+                    let one_char = k.chars().count() == 1 && !k.chars().all(char::is_whitespace);
+                    if !known || !unique || !(one_char || NAMED_KEYS.contains(&k.as_str())) {
+                        return Err(format!("Key \"{name}\" has a hotkey PocketDeck can't press."));
+                    }
+                    k
+                }
                 Action::LaunchApp { app } => app,
                 Action::Shell { command } => command,
+                Action::MuteMic | Action::MuteSpeaker => continue, // nothing to fill in
                 Action::GoToPage { page } => {
                     if !page_ids.contains(page.as_str()) {
                         return Err(format!("Key \"{name}\" goes to a Page that doesn't exist."));
@@ -179,6 +223,7 @@ fn starter() -> Vec<Page> {
         label: label.into(),
         icon: icon.into(),
         color: color.into(),
+        image: None,
         action,
     };
     vec![Page {
@@ -204,7 +249,7 @@ mod tests {
         validate(&pages).unwrap();
         let text = deck_view(&pages).to_string();
         assert!(text.contains("\"GitHub\""));
-        for secret in ["github.com", "say hi", "openUrl", "shell", "launchApp", "Terminal\"}"] {
+        for secret in ["github.com", "say hi", "openUrl", "shell", "launchApp", "hotkey", "modifiers", "Terminal\"}"] {
             assert!(!text.contains(secret), "Deck view leaks {secret}: {text}");
         }
     }
@@ -228,6 +273,24 @@ mod tests {
         colour[0].keys[0].color = "red".into();
         assert!(validate(&colour).is_err());
 
+        let mut hotkey = ok.clone();
+        hotkey[0].keys[0].action = Action::Hotkey { modifiers: vec!["cmd".into(), "cmd".into()], key: "c".into() };
+        assert!(validate(&hotkey).is_err(), "repeated modifier");
+        hotkey[0].keys[0].action = Action::Hotkey { modifiers: vec!["hyper".into()], key: "c".into() };
+        assert!(validate(&hotkey).is_err(), "unknown modifier");
+        hotkey[0].keys[0].action = Action::Hotkey { modifiers: vec![], key: "launchmissiles".into() };
+        assert!(validate(&hotkey).is_err(), "unknown key");
+        hotkey[0].keys[0].action = Action::Hotkey { modifiers: vec!["cmd".into(), "shift".into()], key: "4".into() };
+        validate(&hotkey).unwrap();
+
+        let mut image = ok.clone();
+        image[0].keys[0].image = Some("data:image/png;base64,iVBORw0KGgo=".into());
+        validate(&image).unwrap();
+        image[0].keys[0].image = Some("https://example.com/x.png".into());
+        assert!(validate(&image).is_err(), "not a data URL");
+        image[0].keys[0].image = Some(format!("data:image/png;base64,{}", "A".repeat(MAX_IMAGE_CHARS + 1)));
+        assert!(validate(&image).is_err(), "too big");
+
         let mut empty = ok.clone();
         empty[0].keys[0].action = Action::Shell { command: "  ".into() };
         assert!(validate(&empty).is_err());
@@ -242,5 +305,9 @@ mod tests {
         pages[0].keys[0].action = Action::GoToPage { page: "two".into() };
         validate(&pages).unwrap();
         assert_eq!(deck_view(&pages)["pages"][0]["keys"][0]["goToPage"], "two");
+        pages[0].keys[1].action = Action::MuteMic;
+        validate(&pages).unwrap();
+        assert_eq!(deck_view(&pages)["pages"][0]["keys"][1]["toggle"], "mic");
+        assert_eq!(serde_json::to_value(&Action::MuteSpeaker).unwrap(), json!({ "type": "muteSpeaker" }));
     }
 }

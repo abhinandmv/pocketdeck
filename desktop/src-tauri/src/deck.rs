@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::TcpListener,
-    sync::{broadcast, mpsc},
+    sync::{broadcast, mpsc, watch},
     time::timeout,
 };
 use tokio_rustls::TlsAcceptor;
@@ -23,6 +23,7 @@ use crate::{
     actions,
     agent::{random_hex, Agent, Link},
     pages::Pages,
+    system::Muted,
 };
 
 pub const USB_PORT: u16 = 47321;
@@ -103,6 +104,13 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(stream: S, link: Link, app: A
         return;
     }
     let (results_tx, mut results) = mpsc::channel::<String>(16);
+    let mut muted = app.state::<watch::Sender<Option<Muted>>>().subscribe();
+    let initial = *muted.borrow_and_update(); // copied out: the borrow can't be held across await
+    if let Some(state) = initial {
+        if ws.send(Message::text(state_message(state))).await.is_err() {
+            return;
+        }
+    }
 
     let conn = crate::Conn { deck: deck_id.clone(), link };
     crate::update(&app, |s| s.connected.push(conn.clone()));
@@ -125,6 +133,14 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(stream: S, link: Link, app: A
                     break;
                 }
             }
+            Ok(()) = muted.changed() => {
+                let state = *muted.borrow_and_update();
+                if let Some(state) = state {
+                    if ws.send(Message::text(state_message(state))).await.is_err() {
+                        break;
+                    }
+                }
+            }
             Some(result) = results.recv() => {
                 if ws.send(Message::text(result)).await.is_err() {
                     break;
@@ -140,6 +156,10 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(stream: S, link: Link, app: A
     });
 }
 
+fn state_message(muted: Muted) -> String {
+    json!({ "type": "state", "muted": muted }).to_string()
+}
+
 /// The Key ID from a `press` message. A Deck can only name a Key; what it does is looked up here.
 fn press_of(text: &str) -> Option<String> {
     let msg: Value = serde_json::from_str(text).ok()?;
@@ -153,15 +173,22 @@ async fn press(app: AppHandle, pages: Arc<Pages>, key_id: String, results: mpsc:
     let key = pages.key(&key_id);
     let result = match key.clone() {
         None => Err("That Key no longer exists.".to_string()),
-        Some(k) => tauri::async_runtime::spawn_blocking(move || actions::run(&k.action))
+        Some(k) => {
+            let app = app.clone();
+            tauri::async_runtime::spawn_blocking(move || actions::run(&app, &k.action))
             .await
-            .unwrap_or_else(|_| Err("The Action crashed.".into())),
+            .unwrap_or_else(|_| Err("The Action crashed.".into()))
+        }
     };
+    if key.as_ref().is_some_and(|k| matches!(k.action, crate::pages::Action::MuteMic | crate::pages::Action::MuteSpeaker)) {
+        crate::refresh_muted(&app).await; // show the new state now, not at the next check
+    }
     if let Err(error) = &result {
         let name = key.map(|k| if k.label.is_empty() { k.icon } else { k.label }).unwrap_or_default();
         crate::log_error(&app, name, error.clone());
     }
-    let reply = json!({ "type": "result", "keyId": key_id, "ok": result.is_ok(), "error": result.err() });
+    // Only whether it worked: error text names the command or URL, which the Deck must not learn.
+    let reply = json!({ "type": "result", "keyId": key_id, "ok": result.is_ok() });
     let _ = results.send(reply.to_string()).await;
 }
 

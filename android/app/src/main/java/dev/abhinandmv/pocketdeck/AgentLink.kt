@@ -31,6 +31,7 @@ class AgentLink(
         fun status(text: String, connected: Link?)
         fun pages(json: String)
         fun result(keyId: String, ok: Boolean)
+        fun muted(muted: Muted)
     }
 
     // Pings make a pulled cable or a lost Wi-Fi show up as a failure within seconds.
@@ -113,6 +114,7 @@ class AgentLink(
                 events.status(if (link == Link.USB) "Connected over USB" else "Connected over Wi-Fi", link)
             }
             "result" -> events.result(msg.optString("keyId"), msg.optBoolean("ok"))
+            "state" -> msg.optJSONObject("muted")?.let { events.muted(Muted(it.optBoolean("mic"), it.optBoolean("speaker"))) }
         }
     }
 

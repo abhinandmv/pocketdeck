@@ -38,10 +38,13 @@ A Deck keeps its existing token until a new Pairing succeeds, so a bad code can'
 
 | Direction | Type | Meaning |
 |---|---|---|
-| Agent → Deck | `pages` | All Pages and Keys to display, sent after the handshake and on every save: `{pages: [{id, name, rows, cols, keys: [{id, row, col, label, icon, color, goToPage?}]}]}`. Display data only, never Actions; `goToPage` is the one exception because the Deck handles it. The Deck keeps the last one to show (greyed out) while disconnected. |
+| Agent → Deck | `pages` | All Pages and Keys to display, sent after the handshake and on every save: `{pages: [{id, name, rows, cols, keys: [{id, row, col, label, icon, color, image?, goToPage?, toggle?}]}]}`. `image` is a 128×128 PNG `data:` URL drawn instead of `icon`. `toggle` is `mic` or `speaker` for a live mute Key. Display data only, never Actions; `goToPage` is the one exception because the Deck handles it. The Deck keeps the last one to show (greyed out) while disconnected. |
 | Deck → Agent | `press` | `{keyId}`. The **only** way a Deck asks for something to happen. The Agent looks the Action up itself. |
-| Agent → Deck | `result` | `{keyId, ok, error?}`. The Deck flashes the Key red when `ok` is false; the Agent window lists the error. A shell command fails if it exits non-zero within 10 s; one still running after 10 s counts as OK. |
+| Agent → Deck | `result` | `{keyId, ok}`. The Deck flashes the Key red when `ok` is false; the error itself stays in the Agent window, since its text can name the command or URL. A shell command fails if it exits non-zero within 10 s; one still running after 10 s counts as OK. |
+| Agent → Deck | `state` | `{muted: {mic, speaker}}`. Sent after the handshake and whenever it changes; the Agent checks about once a second while a Deck is connected, so mutes made elsewhere show too. Toggle Keys draw from it (red, 🔇 / crossed-out 🎙️ when muted). |
 | Agent → Deck | `ambientMedia` | A file for the Deck to keep as Ambient media. *(planned)* |
 | Agent → Deck | `settings` | Display mode (Deck only, Ambient only, Auto) and idle timeout, saved on the Deck. *(planned)* |
 
 "Go to Page" Keys are handled on the Deck and never sent as `press`.
+
+On macOS, "mic muted" means the input level is 0: muting saves the level and sets 0, unmuting restores it (75 if none was saved).
