@@ -95,6 +95,13 @@ The desktop app looks for `adb` in `ANDROID_HOME`, `ANDROID_SDK_ROOT`, the defau
 
 Read [CONTEXT.md](CONTEXT.md) for the vocabulary and [docs/adr/](docs/adr/) for decisions that shouldn't be undone without discussion. Open an issue before large changes.
 
+## Publishing a version
+
+1. Raise the version in `desktop/src-tauri/Cargo.toml` (the only place it's set; the phone app follows it) and commit.
+2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
+
+The [Release workflow](.github/workflows/release.yml) then builds the phone app and the desktop app for macOS (Apple silicon and Intel), Windows and Linux, signs them, and publishes them as a GitHub Release with checksums. It needs these repository secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD`. Keep a backup of the keys: phones can only update to an app signed with the same Android key.
+
 ## License
 
 [MIT](LICENSE)
