@@ -82,6 +82,10 @@ fun SettingsSheet(
                     Text("Clock", Modifier.weight(1f))
                     Switch(settings.clock, { onChange(settings.copy(clock = it)) })
                 }
+                if (settings.clock) {
+                    Label("Clock style")
+                    Choices(ClockStyle.entries.map { it to it.label }, settings.clockStyle) { onChange(settings.copy(clockStyle = it)) }
+                }
 
                 TextButton(onClick = onPair) { Text("Pair with a computer over Wi-Fi") }
             }

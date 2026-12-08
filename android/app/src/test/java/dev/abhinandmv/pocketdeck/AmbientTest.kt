@@ -43,4 +43,14 @@ class AmbientTest {
         assertEquals(now, now.merged("sometimes", 7, -1, null))
         assertEquals(now.copy(mode = DisplayMode.DECK_ONLY), now.merged("keysOnly", null, null, null))
     }
+
+    @Test
+    fun takesOnlyKnownClockStyles() {
+        val now = AmbientSettings()
+        assertEquals(ClockStyle.THIN, now.clockStyle)
+        assertEquals(ClockStyle.SERIF, now.merged(null, null, null, null, "serif").clockStyle)
+        assertEquals("unknown style kept as it was", ClockStyle.THIN, now.merged(null, null, null, null, "comic").clockStyle)
+        // Every style has a distinct name on the wire.
+        assertEquals(ClockStyle.entries.size, ClockStyle.entries.map { it.wire }.toSet().size)
+    }
 }

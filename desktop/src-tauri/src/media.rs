@@ -236,6 +236,13 @@ pub struct AmbientSettings {
     pub idle_minutes: u32,
     pub rotate_seconds: u32,
     pub clock: bool,
+    /// "thin", "bold", "condensed", "serif" or "mono". Absent from older phones: thin.
+    #[serde(default = "thin")]
+    pub clock_style: String,
+}
+
+fn thin() -> String {
+    "thin".into()
 }
 
 /// Sends a Deck new Ambient settings. Its next report shows what it took.
@@ -455,9 +462,13 @@ mod tests {
                 mode: "ambientOnly".into(),
                 idle_minutes: 10,
                 rotate_seconds: 0,
-                clock: false
+                clock: false,
+                clock_style: "thin".into()
             })
         );
+        // A phone from before clock styles: still read, as the thin clock it shows.
+        let older = json!({ "settings": { "mode": "auto", "idleMinutes": 5, "rotateSeconds": 60, "clock": true } });
+        assert_eq!(parse_report(&older).settings.unwrap().clock_style, "thin");
         let bad = json!({ "settings": { "mode": "auto", "idleMinutes": "five" } });
         assert_eq!(parse_report(&bad).settings, None);
         // What goes to the Deck: the same fields, plus the message type.

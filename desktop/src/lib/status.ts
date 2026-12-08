@@ -23,7 +23,16 @@ export type AmbientSettings = {
   idleMinutes: number;
   rotateSeconds: number;
   clock: boolean;
+  clockStyle: "thin" | "bold" | "condensed" | "serif" | "mono";
 };
+
+export const CLOCK_STYLES: [AmbientSettings["clockStyle"], string][] = [
+  ["thin", "Thin"],
+  ["bold", "Bold"],
+  ["condensed", "Condensed"],
+  ["serif", "Serif"],
+  ["mono", "Mono"],
+];
 
 export const IDLE_CHOICES = [1, 2, 5, 10, 30];
 export const ROTATE_CHOICES = [0, 30, 60, 300, 1800];

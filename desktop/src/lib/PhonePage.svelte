@@ -112,7 +112,7 @@
           {#each ROTATE_CHOICES as r}<option value={r}>{rotateText(r)}</option>{/each}
         </select>
       </label>
-      <label><input type="checkbox" checked={s.clock} onchange={(e) => change({ clock: e.currentTarget.checked })} /> Clock</label>
+      <p class="muted">The clock is set on the <b>Clock</b> page.</p>
     </section>
   {/if}
 

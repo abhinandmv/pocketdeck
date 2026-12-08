@@ -210,9 +210,9 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
     }
 
     /** The PC changed Ambient settings: apply what's valid, save, and report what we now have. */
-    override fun settings(mode: String?, idleMinutes: Int?, rotateSeconds: Int?, clock: Boolean?) {
+    override fun settings(mode: String?, idleMinutes: Int?, rotateSeconds: Int?, clock: Boolean?, clockStyle: String?) {
         main.post {
-            ambient.value = ambient.value.merged(mode, idleMinutes, rotateSeconds, clock).also { it.save(this) }
+            ambient.value = ambient.value.merged(mode, idleMinutes, rotateSeconds, clock, clockStyle).also { it.save(this) }
             reportLibrary()
         }
     }

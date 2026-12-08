@@ -42,7 +42,7 @@ class AgentLink(
         fun select(names: List<String>)
 
         /** The Agent changed Ambient settings; null = not sent. Unchecked: see [AmbientSettings.merged]. */
-        fun settings(mode: String?, idleMinutes: Int?, rotateSeconds: Int?, clock: Boolean?)
+        fun settings(mode: String?, idleMinutes: Int?, rotateSeconds: Int?, clock: Boolean?, clockStyle: String?)
     }
 
     // Pings make a pulled cable or a lost Wi-Fi show up as a failure within seconds.
@@ -93,7 +93,8 @@ class AgentLink(
                 .put(
                     "settings",
                     JSONObject().put("mode", settings.mode.wire).put("idleMinutes", settings.idleMinutes)
-                        .put("rotateSeconds", settings.rotateSeconds).put("clock", settings.clock),
+                        .put("rotateSeconds", settings.rotateSeconds).put("clock", settings.clock)
+                        .put("clockStyle", settings.clockStyle.wire),
                 )
                 .toString(),
         )
@@ -165,6 +166,7 @@ class AgentLink(
                 if (msg.has("idleMinutes")) msg.optInt("idleMinutes", -1) else null,
                 if (msg.has("rotateSeconds")) msg.optInt("rotateSeconds", -1) else null,
                 if (msg.opt("clock") is Boolean) msg.getBoolean("clock") else null,
+                msg.optString("clockStyle").ifEmpty { null },
             )
             "state" -> msg.optJSONObject("muted")?.let { events.muted(Muted(it.optBoolean("mic"), it.optBoolean("speaker"))) }
         }

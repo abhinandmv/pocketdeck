@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,6 +50,15 @@ import kotlin.random.Random
 
 enum class DisplayMode(val wire: String) { AUTO("auto"), DECK_ONLY("keysOnly"), AMBIENT_ONLY("ambientOnly") }
 
+/** How Ambient's clock looks. All from fonts every Android phone has. */
+enum class ClockStyle(val wire: String, val label: String) {
+    THIN("thin", "Thin"),
+    BOLD("bold", "Bold"),
+    CONDENSED("condensed", "Condensed"),
+    SERIF("serif", "Serif"),
+    MONO("mono", "Mono"),
+}
+
 /** Ambient mode's settings, kept on the phone so Ambient works with no computer at all. */
 data class AmbientSettings(
     val mode: DisplayMode = DisplayMode.AUTO,
@@ -57,11 +67,13 @@ data class AmbientSettings(
     /** 0 = never: keep showing the first item, like a fixed live wallpaper. */
     val rotateSeconds: Int = 60,
     val clock: Boolean = true,
+    val clockStyle: ClockStyle = ClockStyle.THIN,
 ) {
     fun save(context: Context) {
         context.getSharedPreferences("ambient", Context.MODE_PRIVATE).edit()
             .putString("mode", mode.name).putInt("idleMinutes", idleMinutes)
             .putInt("rotateSeconds", rotateSeconds).putBoolean("clock", clock)
+            .putString("clockStyle", clockStyle.wire)
             .apply()
     }
 
@@ -70,11 +82,12 @@ data class AmbientSettings(
      * phone offers; anything else (or missing) keeps the current value, and the phone's next
      * report shows the Agent what it really has.
      */
-    fun merged(mode: String?, idleMinutes: Int?, rotateSeconds: Int?, clock: Boolean?) = AmbientSettings(
+    fun merged(mode: String?, idleMinutes: Int?, rotateSeconds: Int?, clock: Boolean?, clockStyle: String? = null) = AmbientSettings(
         mode = DisplayMode.entries.firstOrNull { it.wire == mode } ?: this.mode,
         idleMinutes = idleMinutes?.takeIf { it in IDLE_CHOICES } ?: this.idleMinutes,
         rotateSeconds = rotateSeconds?.takeIf { it in ROTATE_CHOICES } ?: this.rotateSeconds,
         clock = clock ?: this.clock,
+        clockStyle = ClockStyle.entries.firstOrNull { it.wire == clockStyle } ?: this.clockStyle,
     )
 
     companion object {
@@ -89,6 +102,7 @@ data class AmbientSettings(
                 idleMinutes = p.getInt("idleMinutes", d.idleMinutes).takeIf { it in IDLE_CHOICES } ?: d.idleMinutes,
                 rotateSeconds = p.getInt("rotateSeconds", d.rotateSeconds).takeIf { it in ROTATE_CHOICES } ?: d.rotateSeconds,
                 clock = p.getBoolean("clock", d.clock),
+                clockStyle = ClockStyle.entries.firstOrNull { it.wire == p.getString("clockStyle", null) } ?: d.clockStyle,
             )
         }
     }
@@ -159,7 +173,7 @@ fun AmbientScreen(media: List<File>, settings: AmbientSettings, modifier: Modifi
                 }
             }
         }
-        if (settings.clock) DriftingClock(Modifier.align(Alignment.BottomStart))
+        if (settings.clock) DriftingClock(settings.clockStyle, Modifier.align(Alignment.BottomStart))
     }
 }
 
@@ -197,7 +211,7 @@ private fun LoopingVideo(file: File, modifier: Modifier) {
 
 /** Time and date in a corner, moving to a new nearby spot every minute so they don't burn in. */
 @Composable
-private fun DriftingClock(modifier: Modifier) {
+private fun DriftingClock(style: ClockStyle, modifier: Modifier) {
     var now by remember { mutableStateOf(Date()) }
     var spot by remember { mutableStateOf(0 to 0) }
     LaunchedEffect(Unit) {
@@ -208,7 +222,17 @@ private fun DriftingClock(modifier: Modifier) {
         }
     }
     Column(modifier.offset((24 + spot.first).dp, (-24 + spot.second).dp)) {
-        Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(now), color = Color.White.copy(alpha = 0.85f), fontSize = 64.sp, fontWeight = FontWeight.Light)
-        Text(DateFormat.getDateInstance(DateFormat.FULL).format(now), color = Color.White.copy(alpha = 0.6f), fontSize = 18.sp)
+        val (family, weight) = when (style) {
+            ClockStyle.THIN -> FontFamily.SansSerif to FontWeight.Light
+            ClockStyle.BOLD -> FontFamily.SansSerif to FontWeight.Bold
+            ClockStyle.CONDENSED -> condensed to FontWeight.Normal
+            ClockStyle.SERIF -> FontFamily.Serif to FontWeight.Normal
+            ClockStyle.MONO -> FontFamily.Monospace to FontWeight.Normal
+        }
+        Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(now), color = Color.White.copy(alpha = 0.85f), fontSize = 64.sp, fontWeight = weight, fontFamily = family)
+        Text(DateFormat.getDateInstance(DateFormat.FULL).format(now), color = Color.White.copy(alpha = 0.6f), fontSize = 18.sp, fontWeight = weight, fontFamily = family) // the date follows the style too
     }
 }
+
+/** Android's narrow sans-serif ("sans-serif-condensed"), on every phone since Android 4.1. */
+private val condensed by lazy { FontFamily(android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.NORMAL)) }
