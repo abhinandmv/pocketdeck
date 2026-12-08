@@ -1,73 +1,172 @@
-//! WebSocket server that Decks connect to. See docs/protocol.md.
+//! Deck connections, over either Link. See docs/protocol.md.
 
-use std::time::Duration;
+use std::{net::IpAddr, sync::Arc, time::Duration};
 
 use futures_util::{SinkExt, StreamExt};
-use tauri::AppHandle;
-use tokio::{net::TcpListener, time::timeout};
-use tokio_tungstenite::tungstenite::Message;
+use serde_json::{json, Value};
+use tauri::{AppHandle, Manager};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    net::TcpListener,
+    time::timeout,
+};
+use tokio_rustls::TlsAcceptor;
+use tokio_tungstenite::tungstenite::{
+    handshake::server::{ErrorResponse, Request, Response},
+    http::StatusCode,
+    protocol::WebSocketConfig,
+    Message,
+};
 
-pub const PORT: u16 = 47321;
+use crate::agent::{random_hex, Agent, Link};
 
-/// Listens on localhost only: USB Decks arrive here through `adb reverse`.
-pub async fn serve(app: AppHandle, token: String) {
-    let listener = match TcpListener::bind(("127.0.0.1", PORT)).await {
+pub const USB_PORT: u16 = 47321;
+pub const WIFI_PORT: u16 = 47322;
+const MAX_MESSAGE: usize = 64 * 1024;
+const HANDSHAKE: Duration = Duration::from_secs(5);
+
+/// Localhost only: USB Decks arrive here through `adb reverse`.
+pub async fn serve_usb(app: AppHandle) {
+    let listener = match TcpListener::bind(("127.0.0.1", USB_PORT)).await {
         Ok(l) => l,
         Err(e) => {
-            crate::update(&app, |s| s.server_error = Some(format!("Can't listen on port {PORT}: {e}")));
+            crate::update(&app, |s| s.server_error = Some(format!("Can't listen on port {USB_PORT}: {e}")));
             return;
         }
     };
     loop {
         let Ok((tcp, _)) = listener.accept().await else { continue };
-        let (app, token) = (app.clone(), token.clone());
+        tauri::async_runtime::spawn(handle(tcp, Link::Usb, app.clone()));
+    }
+}
+
+/// The Wi-Fi listener, reachable by anyone on the network: TLS first, then the same handling.
+pub async fn serve_wifi(app: AppHandle, listener: TcpListener, tls: TlsAcceptor) {
+    loop {
+        let Ok((tcp, _)) = listener.accept().await else { continue };
+        let (app, tls) = (app.clone(), tls.clone());
         tauri::async_runtime::spawn(async move {
-            let Ok(mut ws) = tokio_tungstenite::accept_async(tcp).await else { return };
-
-            // The first message must be a valid hello, or the socket is dropped (ADR 0002).
-            let first = timeout(Duration::from_secs(5), ws.next()).await;
-            let Ok(Some(Ok(Message::Text(text)))) = first else { return };
-            if !hello_ok(&text, &token) {
-                let _ = ws.close(None).await;
-                return;
+            if let Ok(Ok(stream)) = timeout(HANDSHAKE, tls.accept(tcp)).await {
+                handle(stream, Link::Wifi, app).await;
             }
-            if ws.send(Message::text(r#"{"type":"pages","pages":[]}"#)).await.is_err() {
-                return;
-            }
-
-            crate::update(&app, |s| s.decks += 1);
-            // The Deck pings every 5 s; 15 s of silence means the cable was pulled.
-            while let Ok(Some(Ok(msg))) = timeout(Duration::from_secs(15), ws.next()).await {
-                if msg.is_close() {
-                    break;
-                }
-            }
-            crate::update(&app, |s| s.decks -= 1);
         });
     }
 }
 
-fn hello_ok(text: &str, token: &str) -> bool {
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else { return false };
-    v["type"] == "hello" && v["token"].as_str().is_some_and(|t| same(t.as_bytes(), token.as_bytes()))
+async fn handle<S: AsyncRead + AsyncWrite + Unpin>(stream: S, link: Link, app: AppHandle) {
+    // Browsers always send Origin and a Deck never does, so web pages can't use this socket.
+    let no_browsers = |req: &Request, resp: Response| {
+        if req.headers().contains_key("origin") {
+            let mut refuse = ErrorResponse::new(None);
+            *refuse.status_mut() = StatusCode::FORBIDDEN;
+            Err(refuse)
+        } else {
+            Ok(resp)
+        }
+    };
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(MAX_MESSAGE))
+        .max_frame_size(Some(MAX_MESSAGE));
+    let accepted = timeout(
+        HANDSHAKE,
+        tokio_tungstenite::accept_hdr_async_with_config(stream, no_browsers, Some(config)),
+    )
+    .await;
+    let Ok(Ok(mut ws)) = accepted else { return };
+
+    let agent = app.state::<Arc<Agent>>().inner().clone();
+    let nonce = random_hex(16);
+    let challenge = json!({ "type": "challenge", "nonce": nonce, "agentId": agent.id });
+    if ws.send(Message::text(challenge.to_string())).await.is_err() {
+        return;
+    }
+    let Ok(Some(Ok(Message::Text(text)))) = timeout(HANDSHAKE, ws.next()).await else { return };
+    let Some((deck_id, reply)) = authenticate(&agent, link, &nonce, &text) else {
+        let _ = ws.close(None).await;
+        return;
+    };
+    if let Some(reply) = reply {
+        crate::update(&app, |s| s.paired = agent.paired());
+        if ws.send(Message::text(reply)).await.is_err() {
+            return;
+        }
+    }
+    if ws.send(Message::text(r#"{"type":"pages","pages":[]}"#)).await.is_err() {
+        return;
+    }
+
+    let conn = crate::Conn { deck: deck_id.clone(), link };
+    crate::update(&app, |s| s.connected.push(conn.clone()));
+    // The Deck pings every 5 s; 15 s of silence means the Link is gone.
+    while let Ok(Some(Ok(msg))) = timeout(Duration::from_secs(15), ws.next()).await {
+        let wifi_off = link == Link::Wifi && !crate::wifi_on(&app);
+        if msg.is_close() || wifi_off || !agent.is_paired(&deck_id) {
+            break;
+        }
+    }
+    let _ = ws.close(None).await;
+    crate::update(&app, |s| {
+        if let Some(i) = s.connected.iter().position(|c| *c == conn) {
+            s.connected.remove(i);
+        }
+    });
 }
 
-/// Constant-time comparison so the token can't be guessed byte by byte from response timing.
-fn same(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0, |acc, (x, y)| acc | (x ^ y)) == 0
+/// Accepts a `hello` with a valid proof, or a `pair` with a valid code (answered with `paired`).
+fn authenticate(agent: &Agent, link: Link, nonce: &str, text: &str) -> Option<(String, Option<String>)> {
+    let msg: Value = serde_json::from_str(text).ok()?;
+    let deck_id = msg["deckId"].as_str()?;
+    match msg["type"].as_str()? {
+        "hello" => agent
+            .verify(deck_id, link, nonce, msg["proof"].as_str()?)
+            .then(|| (deck_id.to_string(), None)),
+        "pair" => {
+            let name = msg["name"].as_str().unwrap_or("Deck");
+            let token = agent.pair(msg["code"].as_str()?, link, deck_id, name)?;
+            // Wi-Fi details too, so a Deck paired over USB can fall back to Wi-Fi without a QR code.
+            let paired = json!({
+                "type": "paired",
+                "token": token,
+                "agentId": agent.id,
+                "fingerprint": agent.fingerprint,
+                "host": lan_ip().map(|ip| ip.to_string()),
+                "wifiPort": WIFI_PORT,
+            });
+            Some((deck_id.to_string(), Some(paired.to_string())))
+        }
+        _ => None,
+    }
+}
+
+/// The address other devices on the network reach this computer at. Connecting a UDP
+/// socket sends nothing; it only asks the OS which interface it would route through.
+pub fn lan_ip() -> Option<IpAddr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("8.8.8.8:80").ok()?;
+    socket.local_addr().ok().map(|a| a.ip())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::hello_ok;
+    use super::authenticate;
+    use crate::agent::{tests::{sign, temp_agent}, Link};
 
     #[test]
-    fn hello_needs_the_right_token() {
-        assert!(hello_ok(r#"{"type":"hello","token":"abc","deckId":"d"}"#, "abc"));
-        assert!(!hello_ok(r#"{"type":"hello","token":"abd"}"#, "abc"));
-        assert!(!hello_ok(r#"{"type":"hello","token":"ab"}"#, "abc"));
-        assert!(!hello_ok(r#"{"type":"hello"}"#, "abc"));
-        assert!(!hello_ok(r#"{"type":"press","token":"abc"}"#, "abc"));
-        assert!(!hello_ok("not json", "abc"));
+    fn pair_then_hello() {
+        let agent = temp_agent();
+        let code = agent.issue_code(Link::Usb);
+        let pair = format!(r#"{{"type":"pair","code":"{code}","deckId":"d1","name":"Phone"}}"#);
+        let (id, reply) = authenticate(&agent, Link::Usb, "n", &pair).unwrap();
+        assert_eq!(id, "d1");
+        let reply: serde_json::Value = serde_json::from_str(&reply.unwrap()).unwrap();
+        let token = reply["token"].as_str().unwrap();
+        assert_eq!(reply["fingerprint"], agent.fingerprint.as_str());
+
+        let hello = format!(r#"{{"type":"hello","deckId":"d1","proof":"{}"}}"#, sign(token, Link::Usb, "n2"));
+        assert!(authenticate(&agent, Link::Usb, "n2", &hello).is_some());
+        assert!(authenticate(&agent, Link::Wifi, "n2", &hello).is_none(), "USB proof on Wi-Fi");
+        assert!(authenticate(&agent, Link::Usb, "n2", r#"{"type":"hello","deckId":"d1","token":"x"}"#).is_none());
+        assert!(authenticate(&agent, Link::Usb, "n2", r#"{"type":"press","deckId":"d1"}"#).is_none());
+        assert!(authenticate(&agent, Link::Usb, "n2", "not json").is_none());
     }
 }

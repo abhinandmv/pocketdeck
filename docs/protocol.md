@@ -1,32 +1,47 @@
 # Deck ↔ Agent protocol (draft)
 
-Status: **draft.** The USB Link, USB pairing, `hello` and an empty `pages` are implemented; everything else is planned. Terms are defined in [CONTEXT.md](../CONTEXT.md).
+Status: **draft.** Both Links, Pairing and an empty `pages` are implemented; Keys, Actions and Ambient messages are planned. Terms are defined in [CONTEXT.md](../CONTEXT.md).
 
 ## Link
 
-One WebSocket per Deck, carrying JSON text messages. The same protocol runs over both Links:
+One WebSocket per Deck, carrying JSON text messages (64 KiB max). The same messages run over both Links:
 
-- **USB** (implemented): the Agent listens on `127.0.0.1:47321` only. Every 2 s it lists phones with `adb devices` and makes sure each has `adb reverse tcp:47321 tcp:47321`, so the Deck connects to `ws://127.0.0.1:47321`. The Deck pings every 5 s; the Agent drops a socket after 15 s of silence.
-- **Wi-Fi**: the Deck finds its paired Agent with mDNS (falling back to the last known IP) and connects to `ws://<agent-ip>:<port>`. Off until enabled in the Agent.
+| Link | Agent listens on | Deck connects to |
+|---|---|---|
+| USB | `127.0.0.1:47321`, plain `ws`. Every 2 s the Agent lists phones with `adb devices` and keeps `adb reverse tcp:47321 tcp:47321` in place for each. | `ws://127.0.0.1:47321` |
+| Wi-Fi | `0.0.0.0:47322`, TLS, only while Wi-Fi is switched on in the Agent (remembered across restarts). Announced over mDNS as `_pocketdeck._tcp`, instance `PocketDeck-<agentId>`. | `wss://<host>:47322`, trusting **only** the certificate whose SHA-256 it was given at Pairing |
 
-When both are available the Deck uses USB. If a Link drops the Deck retries with backoff (up to ~30 s between tries) and never asks to pair again.
+The Deck tries USB, then Wi-Fi at its last known address, then looks the Agent up over mDNS; then it retries with backoff (up to 30 s). After a successful QR scan it tries Wi-Fi first. It pings every 5 s; the Agent drops a socket after 15 s of silence.
+
+Both listeners refuse WebSocket requests that carry an `Origin` header (browsers always send one, Decks never do), and drop connections that don't finish the TLS and WebSocket handshakes within 5 s.
+
+The Agent's TLS certificate is self-signed and kept in its app data folder. `agentId` is the first 16 hex characters of its SHA-256 fingerprint.
 
 ## Pairing
 
-- **USB** (implemented): when a phone appears, the Agent opens the Deck app with `am start ... --es token <token>`. The Deck saves it. The token is 32 random bytes (hex), one per Agent, stored owner-only in the Agent's app data folder.
-- **Wi-Fi**: the Agent shows a QR code holding its ID, IP, port and a one-time pairing code; the Deck trades the code for a token.
+Pairing gives each Deck its own token. It always starts from a **pairing code**: 16 random bytes (hex), single-use, valid for 2 minutes, and redeemable only on the Link it was issued for.
 
-Every connection starts with `hello` carrying that token. A connection without a valid token, on either Link, is closed ([ADR 0002](adr/0002-deck-sends-only-key-ids.md)).
+- **USB**: each time a phone appears, the Agent opens the Deck app with `am start ... --es code <code>`.
+- **Wi-Fi**: the Agent window shows a QR code with `pocketdeck://pair?v=1&a=<agentId>&h=<ip>&p=47322&f=<fingerprint>&c=<code>`, scanned by the Deck's own scanner. The Deck checks every field before using it.
 
-## Messages
+A Deck keeps its existing token until a new Pairing succeeds, so a bad code can't unpair it. "Forget" in the Agent deletes a Deck's token and closes its connection at the next ping.
+
+## Handshake
+
+1. Agent → Deck: `{"type":"challenge","nonce":<hex>,"agentId":<id>}`
+2. Deck → Agent, one of:
+   - `{"type":"pair","deckId","name","code"}`: redeem a pairing code. The Agent answers `{"type":"paired","token","agentId","fingerprint","host","wifiPort"}`, so a Deck paired over USB can later use Wi-Fi without a QR code.
+   - `{"type":"hello","deckId","proof"}` where `proof = hex(HMAC-SHA256(token, "pocketdeck/1|<link>|<nonce>"))` and `<link>` is `usb` or `wifi`. The token itself is never sent after Pairing, and because the Link is signed, a proof made for one Link is rejected on the other.
+3. Anything else, or nothing within 5 s, closes the connection. ([ADR 0002](adr/0002-deck-sends-only-key-ids.md))
+
+## Messages after the handshake
 
 | Direction | Type | Meaning |
 |---|---|---|
-| Deck → Agent | `hello` | `{deckId, token, appVersion}`. Must be the first message, within 5 s. |
-| Agent → Deck | `pages` | All Pages and Keys to display. Sent after `hello` and on every save. Display data only, never Actions. |
-| Deck → Agent | `press` | `{keyId}`. The **only** way a Deck asks for something to happen. |
-| Agent → Deck | `result` | `{keyId, ok, error?}`. The Deck flashes the Key red when `ok` is false. |
-| Agent → Deck | `ambientMedia` | A file for the Deck to keep as Ambient media. |
-| Agent → Deck | `settings` | Display mode (Deck only, Ambient only, Auto) and idle timeout, saved on the Deck. |
+| Agent → Deck | `pages` | All Pages and Keys to display. Sent after the handshake and on every save. Display data only, never Actions. |
+| Deck → Agent | `press` | `{keyId}`. The **only** way a Deck asks for something to happen. *(planned)* |
+| Agent → Deck | `result` | `{keyId, ok, error?}`. The Deck flashes the Key red when `ok` is false. *(planned)* |
+| Agent → Deck | `ambientMedia` | A file for the Deck to keep as Ambient media. *(planned)* |
+| Agent → Deck | `settings` | Display mode (Deck only, Ambient only, Auto) and idle timeout, saved on the Deck. *(planned)* |
 
 "Go to Page" Keys are handled on the Deck and never sent as `press`.

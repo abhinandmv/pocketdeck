@@ -1,5 +1,7 @@
 package dev.abhinandmv.pocketdeck
 
+import android.annotation.SuppressLint
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import okhttp3.OkHttpClient
@@ -7,57 +9,122 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.X509TrustManager
 
-/** The Deck's side of the Link: connects to the Agent, says hello and reconnects with backoff. See docs/protocol.md. */
+/**
+ * The Deck's side of the Link: tries USB, then Wi-Fi, then looks the Agent up with mDNS,
+ * and retries with backoff. See docs/protocol.md.
+ */
 class AgentLink(
-    private val hello: () -> String?,
+    private val pairing: Pairing,
+    private val finder: Finder,
     private val onStatus: (String) -> Unit,
 ) {
-    // Pings make a pulled cable show up as a failure within seconds; adb reverse doesn't always close the socket.
+    // Pings make a pulled cable or a lost Wi-Fi show up as a failure within seconds.
     private val client = OkHttpClient.Builder().pingInterval(5, TimeUnit.SECONDS).build()
     private val main = Handler(Looper.getMainLooper())
     private var socket: WebSocket? = null
+    private var connectedOn: Link? = null
     private var running = false
+    private var generation = 0
     private var retryMs = 1_000L
 
-    /** (Re)connects; any previous socket is closed first so there is only ever one. */
-    fun start() {
+    /**
+     * (Re)connects, trying [first] before the other Link. Any previous socket is closed first
+     * so there is only ever one.
+     */
+    fun start(first: Link = Link.USB) {
         stop()
         running = true
-        connect()
+        if (!pairing.canTry(Link.USB) && !pairing.canTry(Link.WIFI)) {
+            return onStatus("Not paired yet.\nPlug this phone into a computer running PocketDeck,\nor tap Pair over Wi-Fi.")
+        }
+        attempt(first)
     }
 
     fun stop() {
         running = false
+        generation++
         main.removeCallbacksAndMessages(null)
+        finder.stop()
         socket?.close(1000, null)
         socket = null
+        connectedOn = null
     }
 
-    private fun connect() {
-        val helloJson = hello() ?: return onStatus("Not paired yet.\nPlug this phone into a computer running PocketDeck.")
+    private fun attempt(link: Link) {
+        if (!pairing.canTry(link)) return failed(link)
         onStatus("Looking for the Agent…")
-        val request = Request.Builder().url("ws://127.0.0.1:$PORT").build()
-        socket = client.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
-                webSocket.send(helloJson)
-            }
-
-            override fun onMessage(webSocket: WebSocket, text: String) = onMain(webSocket) {
-                retryMs = 1_000L
-                onStatus("Connected over USB")
-            }
-
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = lost(webSocket)
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = lost(webSocket)
+        val request: Request
+        val http: OkHttpClient
+        if (link == Link.USB) {
+            http = client
+            request = Request.Builder().url("ws://127.0.0.1:47321").build()
+        } else {
+            http = pinned(client, pairing.fingerprint ?: return failed(link))
+            request = Request.Builder().url("wss://${pairing.host}:${pairing.wifiPort}").build()
+        }
+        socket = http.newWebSocket(request, object : WebSocketListener() {
+            override fun onMessage(webSocket: WebSocket, text: String) = onMain(webSocket) { receive(webSocket, link, text) }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = onMain(webSocket) { ended(link) }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = onMain(webSocket) { ended(link) }
         })
     }
 
-    private fun lost(webSocket: WebSocket) = onMain(webSocket) {
+    private fun receive(webSocket: WebSocket, link: Link, text: String) {
+        val msg = runCatching { JSONObject(text) }.getOrNull() ?: return run { webSocket.close(1000, null) }
+        when (msg.optString("type")) {
+            "challenge" -> {
+                val reply = pairing.helloOrPair(link, msg.optString("nonce"), Build.MODEL)
+                if (reply == null) webSocket.close(1000, null) else webSocket.send(reply)
+            }
+            "paired" -> if (!pairing.savePaired(msg)) webSocket.close(1000, null)
+            "pages" -> {
+                connectedOn = link
+                retryMs = 1_000L
+                onStatus(if (link == Link.USB) "Connected over USB" else "Connected over Wi-Fi")
+            }
+        }
+    }
+
+    private fun ended(link: Link) {
         socket = null
+        if (connectedOn != null) {
+            // Was working: start over from USB straight away (it may have been unplugged, or plugged in).
+            connectedOn = null
+            retryMs = 1_000L
+            return attempt(Link.USB)
+        }
+        failed(link)
+    }
+
+    private fun failed(link: Link) {
+        if (link == Link.USB) return attempt(Link.WIFI)
+        // (A Wi-Fi-first attempt that fails falls through to mDNS and then the normal USB-first retry.)
+        val agentId = pairing.agentId
+        if (agentId == null || !pairing.canTry(Link.WIFI)) return retryLater()
+        // The Agent may have a new address; mDNS finds it by its ID.
+        val gen = generation
+        finder.find(agentId) { host ->
+            if (gen != generation) return@find
+            if (host != null && host != pairing.host) {
+                pairing.host = host
+                attempt(Link.WIFI)
+            } else {
+                retryLater()
+            }
+        }
+    }
+
+    private fun retryLater() {
         onStatus("Agent not reachable. Retrying…")
-        main.postDelayed(::connect, retryMs)
+        main.postDelayed({ attempt(Link.USB) }, retryMs)
         retryMs = (retryMs * 2).coerceAtMost(30_000L)
     }
 
@@ -67,6 +134,31 @@ class AgentLink(
     }
 
     companion object {
-        const val PORT = 47321
+        /**
+         * Trusts exactly one certificate: the Agent's, whose SHA-256 came from the pairing QR or
+         * a USB pairing. Anything else, including a missing certificate, fails the connection.
+         */
+        @SuppressLint("CustomX509TrustManager")
+        fun pinned(base: OkHttpClient, fingerprint: String): OkHttpClient {
+            val trust = object : X509TrustManager {
+                override fun checkServerTrusted(chain: Array<X509Certificate>?, authType: String?) {
+                    val leaf = chain?.firstOrNull() ?: throw CertificateException("no certificate")
+                    val got = MessageDigest.getInstance("SHA-256").digest(leaf.encoded).toHex()
+                    if (!MessageDigest.isEqual(got.toByteArray(), fingerprint.toByteArray())) {
+                        throw CertificateException("not the paired Agent")
+                    }
+                }
+
+                override fun checkClientTrusted(chain: Array<X509Certificate>?, authType: String?) =
+                    throw CertificateException("not used")
+
+                override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+            }
+            val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
+            // The pin above already proves which machine this is; its IP isn't in the certificate.
+            @SuppressLint("BadHostnameVerifier")
+            val anyHost = javax.net.ssl.HostnameVerifier { _, _ -> true }
+            return base.newBuilder().sslSocketFactory(tls.socketFactory, trust).hostnameVerifier(anyHost).build()
+        }
     }
 }

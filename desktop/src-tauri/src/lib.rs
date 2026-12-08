@@ -1,18 +1,33 @@
 mod adb;
+mod agent;
 mod deck;
+mod wifi;
 
-use std::{fs, io::Write, sync::Mutex};
+use std::sync::{Arc, Mutex};
 
+use qrcode::{render::svg, QrCode};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
+use agent::{Agent, DeckInfo, Link};
+
 /// What the window shows. Sent to it as a `status` event whenever it changes.
+/// Holds no secrets: tokens and codes never reach the window except the QR being shown.
 #[derive(Clone, Default, PartialEq, Serialize)]
 pub struct Status {
-    decks: usize,
+    paired: Vec<DeckInfo>,
+    connected: Vec<Conn>,
     phones: Vec<String>,
+    wifi_on: bool,
+    wifi_error: Option<String>,
     adb_error: Option<String>,
     server_error: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Serialize)]
+pub struct Conn {
+    deck: String,
+    link: Link,
 }
 
 pub fn update(app: &AppHandle, change: impl FnOnce(&mut Status)) {
@@ -25,34 +40,43 @@ pub fn update(app: &AppHandle, change: impl FnOnce(&mut Status)) {
     }
 }
 
+pub fn wifi_on(app: &AppHandle) -> bool {
+    app.state::<Mutex<Status>>().lock().unwrap().wifi_on
+}
+
 #[tauri::command]
 fn status(state: tauri::State<Mutex<Status>>) -> Status {
     state.lock().unwrap().clone()
 }
 
-/// The secret every Deck must present. Kept across restarts so paired Decks stay paired.
-fn load_token(app: &AppHandle) -> String {
-    let dir = app.path().app_data_dir().expect("no app data folder");
-    let path = dir.join("token");
-    if let Ok(t) = fs::read_to_string(&path) {
-        if t.len() == 64 {
-            return t;
-        }
-    }
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).expect("OS random source unavailable");
-    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+#[tauri::command]
+async fn set_wifi(app: AppHandle, on: bool) -> Result<(), String> {
+    wifi::set(&app, on).await
+}
 
-    let mut file = fs::OpenOptions::new();
-    file.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o600); // owner-only
-    let saved = fs::create_dir_all(&dir).and_then(|_| file.open(&path)?.write_all(token.as_bytes()));
-    if let Err(e) = saved {
-        // Still works this session; USB re-pairs Decks with a new token next launch.
-        eprintln!("could not save token to {}: {e}", path.display());
+/// An SVG QR code with a fresh one-time Wi-Fi pairing code. See docs/protocol.md.
+#[tauri::command]
+fn wifi_pairing_qr(app: AppHandle, agent: tauri::State<Arc<Agent>>) -> Result<String, String> {
+    if !wifi_on(&app) {
+        return Err("Turn Wi-Fi on first.".into());
     }
-    token
+    let host = deck::lan_ip().ok_or("This computer has no network address. Is it on Wi-Fi?")?;
+    let uri = format!(
+        "pocketdeck://pair?v=1&a={}&h={}&p={}&f={}&c={}",
+        agent.id,
+        host,
+        deck::WIFI_PORT,
+        agent.fingerprint,
+        agent.issue_code(Link::Wifi)
+    );
+    let qr = QrCode::new(uri).map_err(|e| e.to_string())?;
+    Ok(qr.render::<svg::Color>().min_dimensions(240, 240).build())
+}
+
+#[tauri::command]
+fn forget(app: AppHandle, agent: tauri::State<Arc<Agent>>, deck_id: String) {
+    agent.forget(&deck_id); // its open connection closes at its next ping
+    update(&app, |s| s.paired = agent.paired());
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -60,13 +84,22 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(Mutex::new(Status::default()))
+        .manage(Mutex::new(None::<wifi::Running>))
         .setup(|app| {
-            let token = load_token(app.handle());
-            tauri::async_runtime::spawn(deck::serve(app.handle().clone(), token.clone()));
-            tauri::async_runtime::spawn(adb::watch(app.handle().clone(), token));
+            let agent = Arc::new(Agent::load(app.path().app_data_dir()?));
+            app.manage(agent.clone());
+            let handle = app.handle().clone();
+            update(&handle, |s| s.paired = agent.paired());
+            tauri::async_runtime::spawn(deck::serve_usb(handle.clone()));
+            tauri::async_runtime::spawn(adb::watch(handle.clone(), agent.clone()));
+            if agent.wifi_enabled() {
+                tauri::async_runtime::spawn(async move {
+                    let _ = wifi::set(&handle, true).await; // errors show in the window
+                });
+            }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![status])
+        .invoke_handler(tauri::generate_handler![status, set_wifi, wifi_pairing_qr, forget])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

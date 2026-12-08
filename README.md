@@ -2,7 +2,7 @@
 
 Turn an old Android phone into a Stream Deck–style panel of programmable keys for your computer, over USB or Wi-Fi. When you don't need the keys, the phone can show an ambient display (video loops, GIFs or images) instead.
 
-> **Status: early.** Working so far: the USB Link. With the desktop app running, plugging in a phone (USB debugging on) opens the Deck app, which connects and reconnects by itself. Keys, Actions, Wi-Fi and Ambient mode don't exist yet. The [protocol](docs/protocol.md) is a draft.
+> **Status: early.** Working so far: connecting and pairing. Over USB, plugging in a phone opens the Deck app, which pairs and connects by itself; over Wi-Fi, scan a QR code once. The phone switches between USB and Wi-Fi on its own. Keys, Actions and Ambient mode don't exist yet. The [protocol](docs/protocol.md) is a draft.
 
 ## How it works
 
@@ -62,11 +62,22 @@ echo "sdk.dir=$HOME/Library/Android/sdk" > local.properties   # macOS default SD
 If Gradle complains about the Java version, point `JAVA_HOME` at a JDK 17–21, for example Android Studio's:
 `export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"`.
 
-### Trying the USB Link
+### Connecting the phone
+
+**Over USB**
 
 1. Install the Deck app on the phone (above) and leave the phone plugged in.
 2. Start the desktop app (`npm run tauri dev`).
-3. Within a couple of seconds the desktop app runs `adb reverse`, opens the Deck app on the phone, and both show it as connected over USB.
+3. Within a couple of seconds the desktop app runs `adb reverse`, opens the Deck app on the phone and pairs it, and both show it as connected over USB.
+
+**Over Wi-Fi** (phone and computer on the same network)
+
+1. In the desktop app, tick **Let phones connect over Wi-Fi**. macOS may ask to allow incoming connections: allow them.
+2. Click **Pair a phone over Wi-Fi**, then on the phone tap **Pair over Wi-Fi** and scan the QR code.
+
+A phone paired over USB also learns the Wi-Fi details, so once Wi-Fi is on you can simply unplug it and it carries on over Wi-Fi. Plug it back in and it moves to USB. To cut a phone off, use **Forget** in the desktop app.
+
+Wi-Fi traffic is encrypted (TLS), and the phone only trusts the certificate it saw when it paired. Some shared networks (college, office, hotel) block phones from reaching other devices; then only USB works.
 
 The desktop app looks for `adb` in `ANDROID_HOME`, `ANDROID_SDK_ROOT`, the default Android Studio SDK folder, then `PATH`.
 

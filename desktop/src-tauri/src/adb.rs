@@ -2,6 +2,7 @@
 
 use std::{
     collections::BTreeSet,
+    sync::Arc,
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -9,17 +10,20 @@ use std::{
 
 use tauri::AppHandle;
 
-use crate::deck::PORT;
+use crate::{
+    agent::{Agent, Link},
+    deck::USB_PORT,
+};
 
 const DECK_ACTIVITY: &str = "dev.abhinandmv.pocketdeck/.MainActivity";
 
-pub async fn watch(app: AppHandle, token: String) {
+pub async fn watch(app: AppHandle, agent: Arc<Agent>) {
     let adb = find_adb();
     let mut ready = BTreeSet::new();
     loop {
-        let (adb, token, prev) = (adb.clone(), token.clone(), ready.clone());
+        let (adb, agent, prev) = (adb.clone(), agent.clone(), ready.clone());
         // adb calls block, so they run off the async runtime.
-        match tauri::async_runtime::spawn_blocking(move || tick(&adb, &token, prev)).await {
+        match tauri::async_runtime::spawn_blocking(move || tick(&adb, &agent, prev)).await {
             Ok(Ok(now)) => {
                 ready = now;
                 crate::update(&app, |s| {
@@ -36,13 +40,13 @@ pub async fn watch(app: AppHandle, token: String) {
 
 /// Returns the serials that are set up. The Deck app is opened once per appearance, so
 /// replugging the phone (or restarting the Agent) brings it to the front again.
-fn tick(adb: &Path, token: &str, prev: BTreeSet<String>) -> Result<BTreeSet<String>, String> {
+fn tick(adb: &Path, agent: &Agent, prev: BTreeSet<String>) -> Result<BTreeSet<String>, String> {
     // shortcut: on Windows each adb call flashes a console window; add CREATE_NO_WINDOW when Windows lands.
     let out = Command::new(adb).arg("devices").output().map_err(|e| {
         format!("adb not found ({e}). Install Android SDK platform-tools or set ANDROID_HOME.")
     })?;
     let mut now = BTreeSet::new();
-    let port = format!("tcp:{PORT}");
+    let port = format!("tcp:{USB_PORT}");
     for serial in parse_devices(&String::from_utf8_lossy(&out.stdout)) {
         // Checked every tick: an adb server restart drops the mapping while the phone stays listed.
         let mapped = Command::new(adb)
@@ -58,9 +62,12 @@ fn tick(adb: &Path, token: &str, prev: BTreeSet<String>) -> Result<BTreeSet<Stri
             continue; // try again next tick
         }
         if !prev.contains(serial) {
-            // Hands over the token and brings the Deck app to the front.
+            // Brings the Deck app to the front with a one-time USB pairing code. The code is
+            // visible in this command line, but it is single-use, short-lived and redeemable
+            // only over USB, and the Deck redeems it within seconds.
+            let code = agent.issue_code(Link::Usb);
             let _ = Command::new(adb)
-                .args(["-s", serial, "shell", "am", "start", "-n", DECK_ACTIVITY, "--es", "token", token])
+                .args(["-s", serial, "shell", "am", "start", "-n", DECK_ACTIVITY, "--es", "code", &code])
                 .output();
         }
         now.insert(serial.to_string());

@@ -37,4 +37,5 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.12.4")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 }
