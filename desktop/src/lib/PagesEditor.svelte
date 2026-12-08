@@ -1,6 +1,7 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { ask, open } from "@tauri-apps/plugin-dialog";
+  import { open } from "@tauri-apps/plugin-dialog";
+  import ConfirmButton from "./ConfirmButton.svelte";
   import { MEDIA_KEYS, MODIFIERS, SPECIAL_KEYS, fromKeyboardEvent, toIcon } from "./hotkeys";
   import { PRESET_GROUPS, isMac } from "./presets";
 
@@ -185,15 +186,8 @@
 
   async function deletePage() {
     if (pages.length < 2) return;
-    const { id, name } = page;
-    // Not window.confirm(): the dialog plugin makes that async, so it returns before the answer (#2).
-    const yes = await ask(`Delete the Page "${name}" and its Keys? This can't be undone.`, {
-      title: "Delete Page",
-      kind: "warning",
-      okLabel: "Delete",
-      cancelLabel: "Cancel",
-    });
-    if (!yes) return;
+    // Asked first by ConfirmButton, in the window (window.confirm can't be awaited here: #2).
+    const { id } = page;
     if (await save(pages.filter((p) => p.id !== id))) {
       current = Math.max(0, current - 1);
       draft = null;
@@ -223,7 +217,9 @@
       <label>Name <input value={page.name} maxlength="30" onchange={(e) => changePage("name", e.currentTarget.value)} /></label>
       <label>Rows <input type="number" min="1" max="6" value={page.rows} onchange={(e) => changePage("rows", e.currentTarget.value)} /></label>
       <label>Columns <input type="number" min="1" max="8" value={page.cols} onchange={(e) => changePage("cols", e.currentTarget.value)} /></label>
-      {#if pages.length > 1}<button class="danger" onclick={deletePage}>Delete Page</button>{/if}
+      {#if pages.length > 1}
+        <ConfirmButton label="Delete Page" question={`Delete "${page.name}" and its Keys? This can't be undone.`} confirmLabel="Delete" onconfirm={deletePage} />
+      {/if}
     </div>
 
     <div class="editor">

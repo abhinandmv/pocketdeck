@@ -53,7 +53,7 @@
     <p class="muted">Tick what this phone's Ambient shows. Items it doesn't have yet are sent once; unticking never deletes anything on the phone.</p>
     <div class="grid">
       {#each library as item (item.name)}
-        <button class="tile" class:on={ticked.has(item.name)} onclick={() => toggle(item.name)} aria-pressed={ticked.has(item.name)}>
+        <button class="tile" class:on={ticked.has(item.name)} onclick={() => toggle(item.name)} aria-pressed={ticked.has(item.name)} aria-label={`${item.video ? "Video" : "Picture"}${report.have.includes(item.name) ? ", on the phone" : ""}`}>
           {#if item.video}
             <video src={convertFileSrc(item.path)} preload="metadata" muted></video>
           {:else}
@@ -64,7 +64,7 @@
         </button>
       {/each}
       {#each onPhoneOnly as name (name)}
-        <button class="tile phone-only" class:on={ticked.has(name)} onclick={() => toggle(name)} aria-pressed={ticked.has(name)}>
+        <button class="tile phone-only" class:on={ticked.has(name)} onclick={() => toggle(name)} aria-pressed={ticked.has(name)} aria-label="Item only on the phone">
           <span>Only on<br />the phone</span>
           {#if ticked.has(name)}<span class="badge tick" aria-hidden="true">✓</span>{/if}
         </button>

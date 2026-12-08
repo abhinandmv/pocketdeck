@@ -1,0 +1,25 @@
+// What the Agent sends the window as its `status` event (lib.rs `Status`). No secrets in here.
+
+export type Link = "usb" | "wifi";
+
+export type Status = {
+  paired: { id: string; name: string }[];
+  connected: { deck: string; link: Link }[];
+  phones: string[];
+  wifi_on: boolean;
+  wifi_error: string | null;
+  adb_error: string | null;
+  server_error: string | null;
+  errors: { at: number; key: string; error: string }[];
+  ambient: Record<string, { have: string[]; selected: string[] }>;
+};
+
+/** How a phone is connected right now; USB wins when it's on both. */
+export function linkOf(status: Status, deckId: string): Link | undefined {
+  const links = status.connected.filter((c) => c.deck === deckId).map((c) => c.link);
+  return links.includes("usb") ? "usb" : links[0];
+}
+
+export function linkText(link: Link | undefined): string {
+  return link === "usb" ? "Connected over USB" : link === "wifi" ? "Connected over Wi-Fi" : "Not connected";
+}

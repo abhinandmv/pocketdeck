@@ -1,6 +1,6 @@
 <script lang="ts">
   import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-  import { ask, open } from "@tauri-apps/plugin-dialog";
+  import { open } from "@tauri-apps/plugin-dialog";
 
   type Item = { name: string; path: string; size: number; video: boolean };
   type AddReport = { added: number; duplicates: number; problems: string[] };
@@ -10,6 +10,8 @@
   let items = $state<Item[]>([]);
   let busy = $state(false);
   let note = $state<{ text: string; error?: boolean } | null>(null);
+  /** The item waiting for "Delete?" to be answered (asked in the window, above the grid). */
+  let deleting = $state<Item | null>(null);
 
   const total = $derived(items.reduce((sum, i) => sum + i.size, 0));
 
@@ -46,13 +48,7 @@
   }
 
   async function remove(item: Item) {
-    const yes = await ask(`Delete this ${item.video ? "video" : "picture"} from PocketDeck's library? Phones that already have it keep their copy.`, {
-      title: "Delete from library",
-      kind: "warning",
-      okLabel: "Delete",
-      cancelLabel: "Cancel",
-    });
-    if (!yes) return;
+    deleting = null;
     try {
       await invoke("library_delete", { name: item.name });
       note = null;
@@ -64,7 +60,6 @@
 </script>
 
 <section>
-  <h2>Media library</h2>
   <div class="bar">
     <button onclick={add} disabled={busy}>Add pictures or videos…</button>
     <span class="muted">
@@ -72,6 +67,14 @@
     </span>
   </div>
   {#if note}<p class:error={note.error} class="note">{note.text}</p>{/if}
+  {#if deleting}
+    {@const item = deleting}
+    <p class="confirm">
+      Delete this {item.video ? "video" : "picture"} ({size(item.size)}) from PocketDeck's library? Phones that already have it keep their copy.
+      <button class="danger" onclick={() => remove(item)}>Delete</button>
+      <button onclick={() => (deleting = null)}>Cancel</button>
+    </p>
+  {/if}
 
   {#if items.length}
     <div class="grid">
@@ -84,7 +87,7 @@
           {:else}
             <img src={convertFileSrc(item.path)} alt="" loading="lazy" />
           {/if}
-          <button class="badge delete" onclick={() => remove(item)} aria-label="Delete">✕</button>
+          <button class="badge delete" onclick={() => (deleting = item)} aria-label="Delete">✕</button>
           <figcaption class="muted">{size(item.size)}</figcaption>
         </figure>
       {/each}
@@ -100,6 +103,16 @@
   }
   .note {
     font-size: 0.85rem;
+  }
+  .confirm {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    flex-wrap: wrap;
+    background: #1f1f22;
+    border: 1px solid #3a2a2a;
+    border-radius: 8px;
+    padding: 0.5rem 0.75rem;
   }
   .grid {
     display: grid;

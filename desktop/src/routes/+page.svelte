@@ -3,126 +3,66 @@
   import { listen } from "@tauri-apps/api/event";
   import PagesEditor from "$lib/PagesEditor.svelte";
   import MediaLibrary from "$lib/MediaLibrary.svelte";
-  import AmbientPicker from "$lib/AmbientPicker.svelte";
+  import PhonesPage from "$lib/PhonesPage.svelte";
+  import PhonePage from "$lib/PhonePage.svelte";
+  import SettingsPage from "$lib/SettingsPage.svelte";
+  import type { Status } from "$lib/status";
 
-  type Link = "usb" | "wifi";
-  type Status = {
-    paired: { id: string; name: string }[];
-    connected: { deck: string; link: Link }[];
-    phones: string[];
-    wifi_on: boolean;
-    wifi_error: string | null;
-    adb_error: string | null;
-    server_error: string | null;
-    errors: { at: number; key: string; error: string }[];
-    ambient: Record<string, { have: string[]; selected: string[] }>;
-  };
+  type View = { page: "phones" } | { page: "phone"; deckId: string } | { page: "keys" } | { page: "library" } | { page: "settings" };
+
+  const NAV = [
+    { page: "phones", label: "Phones", icon: "📱" },
+    { page: "keys", label: "Keys", icon: "⌨️" },
+    { page: "library", label: "Media library", icon: "🖼️" },
+    { page: "settings", label: "Settings", icon: "⚙️" },
+  ] as const;
 
   let status = $state<Status | null>(null);
-  let qr = $state<string | null>(null);
-  let qrError = $state<string | null>(null);
+  let view = $state<View>({ page: "phones" });
 
   $effect(() => {
-    const stop = listen<Status>("status", (e) => {
-      // A new pairing means the QR code was used; it's single-use, so hide it.
-      if (qr && status && e.payload.paired.length > status.paired.length) qr = null;
-      status = e.payload;
-    });
+    const stop = listen<Status>("status", (e) => (status = e.payload));
     invoke<Status>("status").then((s) => (status ??= s));
     return () => stop.then((f) => f());
   });
 
-  function linkOf(id: string): Link | undefined {
-    const links = status?.connected.filter((c) => c.deck === id).map((c) => c.link) ?? [];
-    return links.includes("usb") ? "usb" : links[0];
-  }
-
-  /** Which phone's Ambient panel is open. */
-  let ambientOpen = $state<string | null>(null);
-
-  async function toggleWifi() {
-    qr = null;
-    await invoke("set_wifi", { on: !status?.wifi_on }).catch(() => {}); // error shows via status
-  }
-
-  async function showQr() {
-    qrError = null;
-    try {
-      qr = await invoke<string>("wifi_pairing_qr");
-    } catch (e) {
-      qrError = String(e);
-    }
-  }
+  /** A phone's page belongs under Phones in the sidebar. */
+  const section = $derived(view.page === "phone" ? "phones" : view.page);
 </script>
 
-<main>
-  <h1>PocketDeck</h1>
-
-  {#if status}
-    {#each [status.server_error, status.adb_error, status.wifi_error, qrError] as error}
-      {#if error}<p class="error">{error}</p>{/if}
+<div class="app">
+  <nav aria-label="PocketDeck">
+    <div class="brand">PocketDeck</div>
+    {#each NAV as item}
+      <button class="nav" class:active={section === item.page} aria-current={section === item.page ? "page" : undefined} onclick={() => (view = { page: item.page })}>
+        <span aria-hidden="true">{item.icon}</span>
+        {item.label}
+      </button>
     {/each}
+  </nav>
 
-    <section>
-      <h2>Phones</h2>
-      {#if status.paired.length === 0}
-        <p>No phones paired yet. Plug one in with USB debugging on, or pair over Wi-Fi.</p>
+  <main>
+    {#if status}
+      {#each [status.server_error, status.adb_error] as error}
+        {#if error}<p class="error banner">{error}</p>{/if}
+      {/each}
+
+      {#if view.page === "phones"}
+        <PhonesPage {status} onopen={(deckId) => (view = { page: "phone", deckId })} />
+      {:else if view.page === "phone"}
+        <PhonePage {status} deckId={view.deckId} onback={() => (view = { page: "phones" })} />
+      {:else if view.page === "keys"}
+        <h1>Keys</h1>
+        <PagesEditor />
+      {:else if view.page === "library"}
+        <h1>Media library</h1>
+        <MediaLibrary />
+      {:else}
+        <SettingsPage {status} />
       {/if}
-      <ul>
-        {#each status.paired as deck (deck.id)}
-          {@const link = linkOf(deck.id)}
-          <li>
-            <span class="dot" class:on={link}></span>
-            <span class="name">{deck.name}</span>
-            <span class="muted">{link === "usb" ? "Connected over USB" : link === "wifi" ? "Connected over Wi-Fi" : "Not connected"}</span>
-            {#if link}
-              <button onclick={() => (ambientOpen = ambientOpen === deck.id ? null : deck.id)} aria-expanded={ambientOpen === deck.id}>Ambient…</button>
-            {/if}
-            <button onclick={() => invoke("forget", { deckId: deck.id })}>Forget</button>
-          </li>
-          {#if link && ambientOpen === deck.id}
-            <li class="panel"><AmbientPicker deckId={deck.id} report={status.ambient[deck.id]} /></li>
-          {/if}
-        {/each}
-      </ul>
-      {#if status.phones.length}
-        <p class="muted">On USB now: {status.phones.join(", ")}</p>
-      {/if}
-    </section>
-
-    <PagesEditor />
-
-    <MediaLibrary />
-
-    {#if status.errors.length}
-      <section>
-        <h2>Recent problems</h2>
-        <ul>
-          {#each status.errors.toReversed() as e}
-            <li><span class="muted">{new Date(e.at * 1000).toLocaleTimeString()}</span> <b>{e.key}</b> {e.error}</li>
-          {/each}
-        </ul>
-      </section>
     {/if}
-
-    <section>
-      <h2>Wi-Fi</h2>
-      <label>
-        <input type="checkbox" checked={status.wifi_on} onchange={toggleWifi} />
-        Let phones connect over Wi-Fi
-      </label>
-      {#if status.wifi_on}
-        {#if qr}
-          <div class="qr">{@html qr}</div>
-          <p class="muted">On the phone, tap <b>Pair over Wi-Fi</b> and scan this. It works once, for 2 minutes.</p>
-          <button onclick={() => (qr = null)}>Hide</button>
-        {:else}
-          <button onclick={showQr}>Pair a phone over Wi-Fi</button>
-        {/if}
-      {/if}
-    </section>
-  {/if}
-</main>
+  </main>
+</div>
 
 <style>
   :root {
@@ -130,51 +70,64 @@
     color: #e8e8e8;
     background: #141414;
   }
+  :global(body) {
+    margin: 0;
+  }
+  .app {
+    display: grid;
+    grid-template-columns: 200px 1fr;
+    height: 100vh;
+  }
+  nav {
+    background: #0f0f10;
+    border-right: 1px solid #262626;
+    padding: 1rem 0.6rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .brand {
+    font-weight: 700;
+    padding: 0.2rem 0.6rem 1rem;
+  }
+  .nav {
+    display: flex;
+    gap: 0.6rem;
+    align-items: center;
+    text-align: left;
+    border: none;
+    background: transparent;
+    padding: 0.5rem 0.6rem;
+  }
+  .nav:hover {
+    background: #1d1d1f;
+  }
+  .nav.active {
+    background: #232326;
+    font-weight: 600;
+  }
   main {
+    overflow-y: auto;
     padding: 1.5rem 2rem;
   }
-  h2 {
+  .banner {
+    margin-top: 0;
+  }
+  :global(h1) {
+    font-size: 1.4rem;
+    margin: 0 0 1rem;
+  }
+  :global(h2) {
     font-size: 1rem;
     margin-top: 1.5rem;
-  }
-  ul {
-    list-style: none;
-    padding: 0;
-  }
-  li {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-    padding: 0.4rem 0;
-  }
-  .name {
-    font-weight: 600;
   }
   :global(.muted) {
     color: #9a9a9a;
   }
-  li button:first-of-type {
-    margin-left: auto;
-  }
-  li.panel {
-    display: block;
-  }
-  .dot {
-    width: 0.6rem;
-    height: 0.6rem;
-    border-radius: 50%;
-    background: #555;
-  }
-  .dot.on {
-    background: #3ddc84;
-  }
-  .qr {
-    background: white;
-    display: inline-block;
-    padding: 0.5rem;
-    margin-top: 0.75rem;
-  }
   :global(.error) {
+    color: #ff6b6b;
+  }
+  :global(.danger) {
     color: #ff6b6b;
   }
   :global(button) {
@@ -184,5 +137,15 @@
     border-radius: 6px;
     padding: 0.35rem 0.8rem;
     cursor: pointer;
+  }
+  :global(.dot) {
+    width: 0.6rem;
+    height: 0.6rem;
+    border-radius: 50%;
+    background: #555;
+    flex: none;
+  }
+  :global(.dot.on) {
+    background: #3ddc84;
   }
 </style>
