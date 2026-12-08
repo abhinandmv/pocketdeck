@@ -41,16 +41,30 @@ class MediaLibraryTest {
     }
 
     @Test
-    fun selectionFollowsTicksAndDeletes() {
+    fun pruneDeletesOnlyOldUnshownMedia() {
+        val shown = add("shown")
+        val old = add("old")
+        val fresh = add("fresh")
+        old.file.setLastModified(1_000_000)
+        shown.file.setLastModified(1_000_000)
+        lib.select(listOf(shown.name))
+
+        // Only "fresh" is newer than the cut-off: it may be for a selection still on its way.
+        assertEquals(1, lib.pruneUnselected(keepAfter = 2_000_000))
+        assertEquals(listOf(shown.name, fresh.name).sorted(), lib.items().map { it.name }.sorted())
+        assertEquals(listOf(shown.name), lib.selected().map { it.name })
+    }
+
+    @Test
+    fun selectionFollowsSelectAndDeletes() {
         val a = add("one")
         val b = add("two")
         assertTrue("nothing ticked yet: Ambient shows the clock", lib.selected().isEmpty())
 
-        lib.setSelected(b.name, true)
-        lib.setSelected(a.name, true)
-        assertEquals("library order, not tick order", listOf(a.name, b.name), lib.selected().map { it.name })
+        lib.select(listOf(b.name, a.name))
+        assertEquals("library order, not select order", listOf(a.name, b.name), lib.selected().map { it.name })
 
-        lib.setSelected(a.name, false)
+        lib.select(listOf(b.name))
         assertEquals(listOf(b.name), lib.selected().map { it.name })
 
         lib.delete(b.name)

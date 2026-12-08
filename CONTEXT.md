@@ -49,9 +49,9 @@ A picture, GIF or video that Ambient mode can show.
 _Avoid_: Wallpaper, background
 
 **Media library**:
-All the Ambient media one device keeps until it's deleted; the Deck and the Agent each have their own.
+The Ambient media one device keeps. The Agent's is everything added on the computer, kept until deleted there; a Deck's is what the Agent sent it, kept while it's in the Ambient selection.
 _Avoid_: Gallery, uploads, set
 
 **Ambient selection**:
-The items in a Deck's Media library that its Ambient mode shows; the Deck owns it, and the Agent can change it.
+The items in a Deck's Media library that its Ambient mode shows; chosen on the Agent, kept by the Deck while the Agent is away.
 _Avoid_: Playlist, active set, wallpaper

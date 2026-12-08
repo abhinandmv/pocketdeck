@@ -5,8 +5,8 @@ import java.io.InputStream
 import java.security.MessageDigest
 
 /**
- * The Deck's Media library (see CONTEXT.md): every piece of Ambient media it has been given,
- * kept until deleted, plus the Ambient selection (what Ambient shows). Files are stored as
+ * The Deck's Media library (see CONTEXT.md): the Ambient media the Agent has sent it, plus the
+ * Ambient selection (what Ambient shows). Media that stops being shown is deleted soon after. Files are stored as
  * `<sha256>.<ext>`, so the same picture or video is kept once whichever way it arrived.
  * Plain JVM code (no Android), so it's unit-tested on the computer.
  */
@@ -54,13 +54,20 @@ class MediaLibrary(
         selection.save(names.filter { it in known }.distinct())
     }
 
+    /**
+     * Deletes media the selection no longer shows, so files the PC stopped showing don't pile up.
+     * Files newer than [keepAfter] (ms since 1970) stay: they may be for a selection still on its
+     * way. Returns how many were deleted.
+     */
     @Synchronized
-    fun setSelected(name: String, on: Boolean) {
-        val now = selection.load().filter { it != name }
-        select(if (on) now + name else now)
+    fun pruneUnselected(keepAfter: Long): Int {
+        val shown = selection.load().toSet()
+        val old = items().filter { it.name !in shown && it.file.lastModified() < keepAfter }
+        old.forEach { it.file.delete() }
+        return old.size
     }
 
-    /** Copies a picked file in (hashing as it goes), or finds the copy already there. */
+    /** Copies a file in (hashing as it goes), or finds the copy already there. */
     @Synchronized
     fun add(input: InputStream, ext: String): Item {
         require(ext in MediaReceiver.IMAGES || ext in MediaReceiver.VIDEOS) { "Only pictures and videos can be shown." }
@@ -105,7 +112,7 @@ class MediaLibrary(
 
     /** Refuses new media while the phone is nearly full, so the library never fills it up. */
     fun checkSpace(incoming: Long) {
-        check(freeBytes() - incoming >= SPACE_MARGIN) { "The phone is nearly out of space. Delete some media first." }
+        check(freeBytes() - incoming >= SPACE_MARGIN) { "The phone is nearly out of space." }
     }
 
     /**

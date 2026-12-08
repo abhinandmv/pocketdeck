@@ -6,8 +6,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.compose.setContent
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -71,29 +69,8 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
     private val ambient by lazy { mutableStateOf(AmbientSettings.load(this)) }
     private val libraryItems = mutableStateOf<List<MediaLibrary.Item>>(emptyList())
     private val selected = mutableStateOf<List<MediaLibrary.Item>>(emptyList())
-    private val copying = mutableStateOf<String?>(null)
     /** When the computer went away (elapsedRealtime), or 0 while connected. */
     private val awaySince = mutableLongStateOf(SystemClock.elapsedRealtime())
-
-    // The system photo picker where there is one, else the file picker: no storage permission needed.
-    private val pickMedia = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
-        if (uris.isEmpty()) return@registerForActivityResult
-        copying.value = "Adding ${uris.size}…"
-        lifecycleScope.launch(Dispatchers.IO) {
-            // Added to the library and ticked; what was already there stays.
-            val result = runCatching {
-                val added = uris.mapNotNull { uri ->
-                    val ext = extensionOf(contentResolver.getType(uri)) ?: return@mapNotNull null
-                    contentResolver.openInputStream(uri)?.use { library.add(it, ext) }
-                }
-                library.select(library.selected().map { it.name } + added.map { it.name })
-            }
-            withContext(Dispatchers.Main) {
-                refreshLibrary()
-                copying.value = result.exceptionOrNull()?.let { "Couldn't add: ${it.message}" }
-            }
-        }
-    }
 
     // The scanner asks for the camera itself; a refusal or Back gives null contents.
     private val scan = registerForActivityResult(ScanContract()) { result ->
@@ -168,12 +145,8 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
             SettingsSheet(
                 settings,
                 libraryItems.value,
-                selected.value.map { it.name }.toSet(),
-                copying.value,
+                selected.value.size,
                 onChange = { ambient.value = it; it.save(this) },
-                onAddMedia = { pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
-                onToggle = { name, on -> library.setSelected(name, on); refreshLibrary() },
-                onDelete = { name -> library.delete(name); refreshLibrary() },
                 onPair = { showSettings = false; scanQr() },
                 onDismiss = { showSettings = false },
             )
@@ -196,17 +169,30 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
         prefs.edit().putString("pages", json).apply()
     }
 
-    /** Media sent from the PC goes into the library and becomes the Ambient selection. */
     /** Media sent from the PC goes into the library; the PC sets what's shown separately. */
     override fun mediaReceived(files: List<MediaReceiver.Received>) {
         files.forEach { library.addVerified(it.file, it.expected.sha256, it.expected.ext) }
         main.post { refreshLibrary() }
     }
 
-    /** The PC chose what Ambient shows. Names the phone doesn't have are ignored; nothing is deleted. */
+    /**
+     * The PC chose what Ambient shows (names the phone doesn't have are ignored). A minute later,
+     * media no longer shown is deleted: the PC sends it again if it's shown again.
+     */
     override fun select(names: List<String>) {
         library.select(names)
         refreshLibrary()
+        main.removeCallbacks(prune)
+        main.postDelayed(prune, 60_000)
+    }
+
+    private val prune = Runnable {
+        lifecycleScope.launch(Dispatchers.IO) {
+            // Files from the last 2 minutes stay: they may be for a selection still on its way.
+            if (library.pruneUnselected(keepAfter = System.currentTimeMillis() - 120_000) > 0) {
+                withContext(Dispatchers.Main) { refreshLibrary() }
+            }
+        }
     }
 
     private fun refreshLibrary() {
@@ -217,18 +203,6 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
 
     private fun reportLibrary() {
         link.reportLibrary(libraryItems.value.map { it.name }, selected.value.map { it.name })
-    }
-
-    /** The file extension for a picked item's type, or null if it isn't a picture or video. */
-    private fun extensionOf(type: String?): String? {
-        val t = type?.lowercase() ?: return null
-        val ext = when {
-            t.startsWith("image/") -> t.removePrefix("image/").substringBefore(';').replace("jpeg", "jpg")
-            t == "video/quicktime" -> "mov"
-            t.startsWith("video/") -> t.removePrefix("video/").substringBefore(';').replace("x-matroska", "mkv")
-            else -> return null
-        }
-        return ext.takeIf { it in MediaReceiver.IMAGES || it in MediaReceiver.VIDEOS }
     }
 
     override fun muted(muted: Muted) {

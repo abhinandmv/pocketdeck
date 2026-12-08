@@ -21,9 +21,8 @@
     invoke<Item[]>("library_items").then((items) => (library = items));
   });
 
-  /** What it shows from the PC library (drawn), and how many it shows that only the phone has. */
+  /** What it shows, drawn from the PC library. */
   const fromPc = $derived(library.filter((i) => report?.selected.includes(i.name)));
-  const phoneOnly = $derived((report?.selected.length ?? 0) - fromPc.length);
 
   async function forget() {
     await invoke("forget", { deckId });
@@ -49,9 +48,7 @@
     {:else if !report}
       <p class="muted">Waiting for the phone to report its media…</p>
     {:else}
-      <p class="muted">
-        Showing {report.selected.length}{phoneOnly ? ` (+${phoneOnly} picked on the phone)` : ""}.
-      </p>
+      <p class="muted">Showing {report.selected.length}.</p>
       {#if fromPc.length}
         <div class="strip">
           {#each fromPc as item (item.name)}
