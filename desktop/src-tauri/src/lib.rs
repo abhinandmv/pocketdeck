@@ -202,7 +202,13 @@ async fn library_add(app: AppHandle, paths: Vec<String>) -> Result<library::AddR
     let library = app.state::<Arc<library::Library>>().inner().clone();
     let paths: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
     tauri::async_runtime::spawn_blocking(move || {
-        let report = library.add(&paths);
+        // Each picked file's copy progress, for the ring on its tile while it's added.
+        let report = library.add_with_progress(&paths, |index, percent| {
+            let _ = app.emit(
+                "addProgress",
+                serde_json::json!({ "index": index, "percent": percent }),
+            );
+        });
         library.make_thumbs();
         report
     })

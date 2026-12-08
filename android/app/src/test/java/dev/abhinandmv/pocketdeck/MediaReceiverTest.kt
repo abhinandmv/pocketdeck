@@ -31,6 +31,23 @@ class MediaReceiverTest {
     }
 
     @Test
+    fun takesASecondTransferOnTheSameConnection() {
+        // One receiver lives as long as the connection: each transfer must start from its first file.
+        val r = MediaReceiver(incoming)
+        val first = "first".toByteArray()
+        r.begin("t1", listOf(expect("png", first)))
+        r.chunk(first)
+        r.end("t1").getOrThrow()
+        r.abort()
+
+        val second = "second".toByteArray()
+        r.begin("t2", listOf(expect("png", second)))
+        r.chunk(second)
+        val done = r.end("t2").getOrThrow()
+        assertTrue(done[0].file.readBytes().contentEquals(second))
+    }
+
+    @Test
     fun refusesDamagedOrOversizedData() {
         val bytes = "hello".toByteArray()
         val damaged = MediaReceiver(incoming)

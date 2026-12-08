@@ -79,9 +79,17 @@ impl Library {
 
     /// Copies each file in (blocking: reads every byte). Bad files are reported, not fatal.
     pub fn add(&self, paths: &[PathBuf]) -> AddReport {
+        self.add_with_progress(paths, |_, _| {})
+    }
+
+    /// [Self::add], calling `progress(index in paths, percent copied)` whenever a file's whole
+    /// percent changes (and 100 once it's in, or turned down).
+    pub fn add_with_progress(&self, paths: &[PathBuf], progress: impl Fn(usize, u64)) -> AddReport {
         let mut report = AddReport::default();
-        for path in paths {
-            match self.add_one(path) {
+        for (i, path) in paths.iter().enumerate() {
+            let result = self.add_one(path, |p| progress(i, p));
+            progress(i, 100);
+            match result {
                 Ok((true, name)) => {
                     report.added += 1;
                     report.names.push(name);
@@ -97,7 +105,7 @@ impl Library {
     }
 
     /// The item's library name, and true if copied in or false if it was already there.
-    fn add_one(&self, path: &Path) -> Result<(bool, String), String> {
+    fn add_one(&self, path: &Path, progress: impl Fn(u64)) -> Result<(bool, String), String> {
         let name = display_name(path);
         let ext = path
             .extension()
@@ -124,6 +132,7 @@ impl Library {
             let mut to = File::create(&temp)?;
             let mut hash = Sha256::new();
             let mut buf = vec![0u8; 256 * 1024];
+            let (mut copied, mut shown) = (0u64, 0u64);
             loop {
                 let n = from.read(&mut buf)?;
                 if n == 0 {
@@ -131,6 +140,12 @@ impl Library {
                 }
                 hash.update(&buf[..n]);
                 to.write_all(&buf[..n])?;
+                copied += n as u64;
+                let now = percent(copied, size);
+                if now != shown {
+                    shown = now;
+                    progress(now);
+                }
             }
             to.sync_all()?;
             Ok(hex::encode(hash.finalize()))
@@ -222,6 +237,15 @@ fn make_thumb(video: &Path, out: &Path) {
 #[cfg(not(target_os = "macos"))]
 fn make_thumb(_video: &Path, _out: &Path) {}
 
+/// Whole percent of `size` done, 0–100 (an empty file counts as done).
+fn percent(done: u64, size: u64) -> u64 {
+    if size == 0 {
+        100
+    } else {
+        done.min(size) * 100 / size
+    }
+}
+
 /// `<64 hex>.<supported ext>`: anything else in the folder (or asked for) is ignored.
 pub fn is_library_name(name: &str) -> bool {
     let Some((sha, ext)) = name.split_once('.') else {
@@ -287,6 +311,24 @@ mod tests {
                 .flatten()
                 .all(|f| !f.file_name().to_string_lossy().ends_with(".tmp"))
         );
+    }
+
+    #[test]
+    fn reports_copy_progress_per_file() {
+        let src = temp_dir();
+        let lib = Library::new(temp_dir());
+        // 1 MiB: four 256 KiB pieces, so 25, 50, 75 and 100.
+        let big = file(&src, "big.png", &vec![7u8; 1024 * 1024]);
+        let seen = std::sync::Mutex::new(Vec::new());
+        lib.add_with_progress(&[file(&src, "notes.txt", b"x"), big], |i, p| {
+            seen.lock().unwrap().push((i, p))
+        });
+        let seen = seen.into_inner().unwrap();
+        // A file that's turned down still finishes (so the window can drop its ring).
+        assert_eq!(seen[0], (0, 100));
+        assert_eq!(&seen[1..], &[(1, 25), (1, 50), (1, 75), (1, 100), (1, 100)]);
+        assert_eq!(percent(0, 0), 100);
+        assert_eq!(percent(5, 4), 100);
     }
 
     #[test]

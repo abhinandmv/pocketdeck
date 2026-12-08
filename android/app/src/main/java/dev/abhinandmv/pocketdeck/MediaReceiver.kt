@@ -36,6 +36,7 @@ class MediaReceiver(
         abort()
         this.transfer = transfer
         this.files = files
+        index = 0 // each transfer starts at its first file, however many came before on this connection
         error = check(files) ?: canStore(files.sumOf { it.size })
         if (error != null) return
         incoming.mkdirs()

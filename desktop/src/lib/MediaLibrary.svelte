@@ -1,5 +1,6 @@
 <script lang="ts">
   import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
   import { open } from "@tauri-apps/plugin-dialog";
   import { untrack } from "svelte";
   import ConfirmButton from "./ConfirmButton.svelte";
@@ -21,6 +22,16 @@
   /** Phones whose change is on its way, and the last result per phone. */
   let changing = $state<Set<string>>(new Set());
   let phoneNote = $state<Record<string, { text: string; error?: boolean }>>({});
+  /** Files being added, in picking order: a tile each, with a ring as it's copied in. */
+  let adding = $state<{ name: string; percent: number }[]>([]);
+
+  $effect(() => {
+    const stop = listen<{ index: number; percent: number }>("addProgress", (e) => {
+      const tile = adding[e.payload.index];
+      if (tile) tile.percent = e.payload.percent;
+    });
+    return () => stop.then((f) => f());
+  });
 
   const total = $derived(items.reduce((sum, i) => sum + i.size, 0));
   const selected = $derived(items.find((i) => i.name === selectedName));
@@ -54,6 +65,7 @@
     const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
     if (!paths.length) return;
     busy = true;
+    adding = paths.map((p) => ({ name: p.split(/[\\/]/).pop() ?? p, percent: 0 }));
     note = { text: `Adding ${paths.length}…` };
     try {
       const r = await invoke<AddReport>("library_add", { paths });
@@ -70,27 +82,33 @@
       note = { text: String(e), error: true };
     } finally {
       busy = false;
+      adding = [];
     }
   }
 
-  /** Sets what a phone shows, sending what it lacks. */
-  async function setPhone(deckId: string, names: string[]) {
+  /** Sets what a phone shows, sending what it lacks. False if that failed. */
+  async function setPhone(deckId: string, names: string[]): Promise<boolean> {
     changing = new Set([...changing, deckId]);
     phoneNote[deckId] = { text: "Updating…" };
     try {
       const sent = await invoke<number>("set_ambient", { deckId, names });
       phoneNote[deckId] = { text: `${sent ? `Sent ${sent}. ` : ""}Showing ${names.length}.` };
+      return true;
     } catch (e) {
       phoneNote[deckId] = { text: String(e), error: true };
+      return false;
     } finally {
       changing = new Set([...changing].filter((d) => d !== deckId));
     }
   }
 
   /** Ticked: add it to what the phone shows. Unticked: take it off. */
-  function toggle(deckId: string, name: string, show: boolean) {
+  async function toggle(box: HTMLInputElement, deckId: string, name: string) {
     const now = status.ambient[deckId]?.selected ?? [];
-    setPhone(deckId, show ? [...new Set([...now, name])] : now.filter((n) => n !== name));
+    const show = box.checked;
+    const ok = await setPhone(deckId, show ? [...new Set([...now, name])] : now.filter((n) => n !== name));
+    // The box flipped itself when clicked; if the phone didn't change, flip it back.
+    if (!ok) box.checked = !show;
   }
 
   async function remove(item: Item) {
@@ -115,7 +133,7 @@
     </div>
     {#if note}<p class:error={note.error} class="note">{note.text}</p>{/if}
 
-    {#if items.length}
+    {#if items.length || adding.length}
       <div class="bar">
         <label>
           Show
@@ -152,8 +170,21 @@
             <span class="badge size" aria-hidden="true">{size(item.size)}</span>
           </button>
         {/each}
+        {#each adding as tile, i (i)}
+          <!-- Being copied into the library: a ring that fills up, then the real tile replaces it. -->
+          <div class="tile adding" role="progressbar" aria-label={`Adding ${tile.name}`} aria-valuenow={tile.percent} aria-valuemin={0} aria-valuemax={100}>
+            <span class="upload">
+              <svg viewBox="0 0 44 44" aria-hidden="true">
+                <circle class="track" cx="22" cy="22" r="18" />
+                <circle class="fill" cx="22" cy="22" r="18" stroke-dasharray={`${tile.percent * 1.131} 113.1`} />
+              </svg>
+              <span class="percent">{tile.percent}%</span>
+            </span>
+            <span class="badge filename">{tile.name}</span>
+          </div>
+        {/each}
       </div>
-      {#if visible.length === 0}<p class="muted">Nothing here with this filter.</p>{/if}
+      {#if visible.length === 0 && !adding.length}<p class="muted">Nothing here with this filter.</p>{/if}
     {/if}
   </section>
 
@@ -182,7 +213,7 @@
               type="checkbox"
               checked={shown.includes(item.name)}
               disabled={!report || changing.has(d.id)}
-              onchange={(e) => toggle(d.id, item.name, e.currentTarget.checked)}
+              onchange={(e) => toggle(e.currentTarget, d.id, item.name)}
             />
             {d.name}
           </label>
@@ -249,7 +280,8 @@
   }
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    /* A fixed size: opening the side panel must not resize the tiles. */
+    grid-template-columns: repeat(auto-fill, 112px);
     gap: 8px;
     max-width: 760px;
   }
@@ -291,6 +323,47 @@
   .size {
     bottom: 4px;
     right: 4px;
+  }
+  .upload {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.55);
+  }
+  .upload svg {
+    width: 56px;
+    height: 56px;
+    /* The ring starts at the top. */
+    transform: rotate(-90deg);
+  }
+  .upload circle {
+    fill: none;
+    stroke-width: 4;
+  }
+  .track {
+    stroke: rgba(255, 255, 255, 0.2);
+  }
+  .fill {
+    stroke: #3ddc84;
+    stroke-linecap: round;
+    transition: stroke-dasharray 0.2s;
+  }
+  .filename {
+    left: 4px;
+    right: 4px;
+    bottom: 4px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: center;
+  }
+  .percent {
+    position: absolute;
+    font-size: 13px;
+    font-weight: 600;
+    color: white;
   }
   aside {
     position: sticky;
