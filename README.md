@@ -47,6 +47,12 @@ npm run tauri dev
 
 The first run compiles all the Rust dependencies and takes a few minutes. To build an installer instead: `npm run tauri build`.
 
+On macOS, PocketDeck needs Accessibility (to press media keys and shortcuts) and Automation (to ask Spotify or Music what's playing). macOS remembers those per *signed* app, and unsigned builds look new every time, so it asks again after each rebuild. To build an app bundle it keeps recognising, sign it with your own certificate (any "Apple Development" one from Xcode works), without putting it in the repo:
+
+```bash
+APPLE_SIGNING_IDENTITY="$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')" npm run tauri build -- --debug --bundles app
+```
+
 ### Android app (Deck)
 
 **Option A: Android Studio.** Open the `android/` folder, wait for Gradle sync, plug in the phone and press Run.

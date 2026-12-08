@@ -79,7 +79,7 @@ fun parsePages(json: String?): List<DeckPage> = runCatching {
                         color = Color(android.graphics.Color.parseColor(key.getString("color"))),
                         image = decodeImage(key.optString("image")),
                         goToPage = key.optString("goToPage").ifEmpty { null },
-                        toggle = key.optString("toggle").takeIf { it == "mic" || it == "speaker" },
+                        toggle = key.optString("toggle").takeIf { it in setOf("mic", "speaker", "playpause") },
                     )
                 }.getOrNull()
             },
@@ -104,6 +104,8 @@ fun DeckScreen(
     status: String,
     flashes: Map<String, Color>,
     muted: Muted,
+    /** Music is playing on the computer (from Ambient's now-playing): Play / Pause Keys show ⏸. */
+    playing: Boolean,
     onPress: (DeckKey) -> Unit,
     onPair: () -> Unit,
     onSettings: () -> Unit,
@@ -134,7 +136,7 @@ fun DeckScreen(
                 SettingsButton(onSettings)
             }
             HorizontalPager(pager, Modifier.weight(1f).alpha(if (connected != null) 1f else 0.3f)) { index ->
-                PageGrid(pages[index], flashes, muted) { key ->
+                PageGrid(pages[index], flashes, muted, playing) { key ->
                     view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                     val target = key.goToPage?.let { id -> pages.indexOfFirst { it.id == id } }
                     if (target != null && target >= 0) scope.launch { pager.animateScrollToPage(target) } else onPress(key)
@@ -153,14 +155,14 @@ fun SettingsButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun PageGrid(page: DeckPage, flashes: Map<String, Color>, muted: Muted, onTap: (DeckKey) -> Unit) {
+private fun PageGrid(page: DeckPage, flashes: Map<String, Color>, muted: Muted, playing: Boolean, onTap: (DeckKey) -> Unit) {
     Column(Modifier.fillMaxSize().padding(8.dp)) {
         for (row in 0 until page.rows) {
             Row(Modifier.weight(1f)) {
                 for (col in 0 until page.cols) {
                     val key = page.keys.firstOrNull { it.row == row && it.col == col }
                     Box(Modifier.weight(1f).fillMaxSize().padding(6.dp)) {
-                        if (key != null) KeyTile(key, flashes[key.id], muted) { onTap(key) }
+                        if (key != null) KeyTile(key, flashes[key.id], muted, playing) { onTap(key) }
                     }
                 }
             }
@@ -187,7 +189,7 @@ private fun ToggleIcon(toggle: String, isMuted: Boolean) {
 }
 
 @Composable
-private fun KeyTile(key: DeckKey, flash: Color?, muted: Muted, onTap: () -> Unit) {
+private fun KeyTile(key: DeckKey, flash: Color?, muted: Muted, playing: Boolean, onTap: () -> Unit) {
     val isMuted = when (key.toggle) {
         "mic" -> muted.mic
         "speaker" -> muted.speaker
@@ -203,7 +205,10 @@ private fun KeyTile(key: DeckKey, flash: Color?, muted: Muted, onTap: () -> Unit
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            if (key.toggle != null) {
+            if (key.toggle == "playpause" && key.image == null) {
+                // Live: ⏸ while music plays (press to pause), ▶ otherwise. A Key's own picture stays.
+                Text(if (playing) "⏸️" else "▶️", fontSize = 34.sp)
+            } else if (key.toggle == "mic" || key.toggle == "speaker") {
                 ToggleIcon(key.toggle, isMuted)
             } else if (key.image != null) {
                 Image(key.image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)))

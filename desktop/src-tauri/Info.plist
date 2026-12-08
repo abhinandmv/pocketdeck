@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Shown in macOS's "PocketDeck wants to control …" prompt. -->
+	<key>NSAppleEventsUsageDescription</key>
+	<string>PocketDeck shows what's playing on your phone's Ambient screen and lets its buttons control the music.</string>
+</dict>
+</plist>

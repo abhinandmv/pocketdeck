@@ -174,6 +174,12 @@ fn deck_view(pages: &[Page]) -> Value {
                         Action::GoToPage { page } => key["goToPage"] = json!(page),
                         Action::MuteMic => key["toggle"] = json!("mic"),
                         Action::MuteSpeaker => key["toggle"] = json!("speaker"),
+                        // The plain media key: drawn ▶ / ⏸ from what's playing (Ambient's card).
+                        Action::Hotkey { modifiers, key: k }
+                            if modifiers.is_empty() && k == "playpause" =>
+                        {
+                            key["toggle"] = json!("playpause")
+                        }
                         _ => {}
                     }
                     key
@@ -440,6 +446,22 @@ mod tests {
         pages[0].keys[1].action = Action::MuteMic;
         validate(&pages).unwrap();
         assert_eq!(deck_view(&pages)["pages"][0]["keys"][1]["toggle"], "mic");
+        // The Play / Pause media key shows live state; with a modifier it's a different shortcut.
+        let playpause = |modifiers: Vec<String>| Action::Hotkey {
+            modifiers,
+            key: "playpause".into(),
+        };
+        pages[0].keys[1].action = playpause(vec![]);
+        assert_eq!(
+            deck_view(&pages)["pages"][0]["keys"][1]["toggle"],
+            "playpause"
+        );
+        pages[0].keys[1].action = playpause(vec!["shift".into()]);
+        assert!(
+            deck_view(&pages)["pages"][0]["keys"][1]
+                .get("toggle")
+                .is_none()
+        );
         assert_eq!(
             serde_json::to_value(&Action::MuteSpeaker).unwrap(),
             json!({ "type": "muteSpeaker" })

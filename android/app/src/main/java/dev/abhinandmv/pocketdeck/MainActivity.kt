@@ -144,7 +144,7 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
                 }
             },
         ) {
-            DeckScreen(pages.value, connected.value, status.value, flashes, muted.value, ::press, ::scanQr) { showSettings = true }
+            DeckScreen(pages.value, connected.value, status.value, flashes, muted.value, nowPlaying.value?.playing == true, ::press, ::scanQr) { showSettings = true }
             if (showAmbient) {
                 AmbientScreen(
                     selected.value.map { it.file },
