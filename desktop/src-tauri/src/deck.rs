@@ -157,6 +157,8 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(stream: S, link: Link, app: A
                     } else if msg["type"] == "library" {
                         let report = media::parse_report(&msg);
                         crate::update(&app, |s| s.set_ambient(&deck_id, Some(report)));
+                        // Back after a send was cut off: send the rest now.
+                        media::retry(&app, &deck_id);
                     }
                 }
             }

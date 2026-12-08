@@ -3,7 +3,7 @@
 //! `mediaEnd`; the Deck answers `mediaDone`. See docs/protocol.md.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::File,
     io::Read,
     path::{Path, PathBuf},
@@ -14,7 +14,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::{
     io::AsyncReadExt,
     sync::{mpsc, oneshot},
@@ -45,6 +45,36 @@ pub fn is_video(name: &str) -> bool {
 pub type Links = Mutex<HashMap<String, mpsc::Sender<Message>>>;
 /// Transfers waiting for the Deck's `mediaDone`, by transfer ID.
 pub type Pending = Mutex<HashMap<String, oneshot::Sender<Result<(), String>>>>;
+/// Decks whose send was cancelled from the window: the send stops at its next piece.
+pub type Cancels = Mutex<HashSet<String>>;
+/// What a Deck should show once it's back, by Deck ID: set when a send was cut off by the Link
+/// dropping, tried again on its next report (see [retry]).
+pub type Retries = Mutex<HashMap<String, Vec<String>>>;
+
+const GONE: &str = "The phone disconnected during the transfer.";
+const CANCELLED: &str = "Cancelled. Nothing changed on the phone.";
+
+/// Asks the send to Deck `deck_id` (if any) to stop. Nothing half-sent is kept on the phone.
+pub fn cancel(app: &AppHandle, deck_id: &str) {
+    app.state::<Cancels>()
+        .lock()
+        .unwrap()
+        .insert(deck_id.to_string());
+}
+
+/// Tells the window how a send to `deck_id` is going: file `file` of `files`, `percent` of all
+/// the bytes; or that it's over (`done`).
+fn progress(app: &AppHandle, deck_id: &str, file: usize, files: usize, percent: u64, done: bool) {
+    let _ = app.emit(
+        "sendProgress",
+        json!({ "deck": deck_id, "file": file, "files": files, "percent": percent, "done": done }),
+    );
+}
+
+/// Whole percent of `total` done, 0–100 (nothing to do counts as done).
+fn percent(done: u64, total: u64) -> u64 {
+    (done.min(total) * 100).checked_div(total).unwrap_or(100)
+}
 
 #[derive(Debug, Serialize)]
 pub struct MediaFile {
@@ -124,18 +154,31 @@ pub async fn send(app: &AppHandle, deck_id: &str, paths: Vec<PathBuf>) -> Result
         .unwrap()
         .insert(transfer.clone(), done_tx);
 
-    let gone = |_| "The phone disconnected during the transfer.".to_string();
+    let gone = |_| GONE.to_string();
+    let total: u64 = files.iter().map(|f| f.size).sum();
+    let count = files.len();
+    app.state::<Cancels>().lock().unwrap().remove(deck_id);
+    let cancelled = || app.state::<Cancels>().lock().unwrap().remove(deck_id);
+    let mut stopped = false;
+    progress(app, deck_id, 1, count, 0, false);
     let result = async {
         let begin = json!({ "type": "mediaBegin", "transfer": transfer, "files": files });
         link.send(Message::text(begin.to_string()))
             .await
             .map_err(gone)?;
         let mut buf = vec![0u8; CHUNK];
-        for f in &files {
+        let (mut sent, mut shown) = (0u64, 0u64);
+        'files: for (i, f) in files.iter().enumerate() {
             let mut file = tokio::fs::File::open(&f.path)
                 .await
                 .map_err(|e| e.to_string())?;
             loop {
+                // Cancelled: end the transfer early. The phone finds files missing and keeps
+                // none of them, so its library and selection stay as they were.
+                if cancelled() {
+                    stopped = true;
+                    break 'files;
+                }
                 let n = file.read(&mut buf).await.map_err(|e| e.to_string())?;
                 if n == 0 {
                     break;
@@ -144,6 +187,12 @@ pub async fn send(app: &AppHandle, deck_id: &str, paths: Vec<PathBuf>) -> Result
                 link.send(Message::binary(buf[..n].to_vec()))
                     .await
                     .map_err(gone)?;
+                sent += n as u64;
+                let now = percent(sent, total);
+                if now != shown {
+                    shown = now;
+                    progress(app, deck_id, i + 1, count, now, false);
+                }
             }
         }
         let end = json!({ "type": "mediaEnd", "transfer": transfer });
@@ -152,12 +201,17 @@ pub async fn send(app: &AppHandle, deck_id: &str, paths: Vec<PathBuf>) -> Result
             .map_err(gone)?;
         match timeout(Duration::from_secs(60), done_rx).await {
             Ok(Ok(done)) => done,
-            Ok(Err(_)) => Err("The phone disconnected during the transfer.".into()),
+            Ok(Err(_)) => Err(GONE.into()),
             Err(_) => Err("The phone didn't confirm the media.".into()),
         }
     }
     .await;
     app.state::<Pending>().lock().unwrap().remove(&transfer);
+    app.state::<Cancels>().lock().unwrap().remove(deck_id);
+    progress(app, deck_id, count, count, 100, true);
+    if stopped {
+        return Err(CANCELLED.into());
+    }
     result.map(|()| files.len())
 }
 
@@ -253,10 +307,24 @@ pub async fn set_ambient(
         .have;
     let items = app.state::<std::sync::Arc<library::Library>>().items();
     let to_send = missing(&items, &have, &wanted);
+    // A new choice replaces any waiting to be tried again.
+    app.state::<Retries>().lock().unwrap().remove(deck_id);
     let sent = if to_send.is_empty() {
         0
     } else {
-        send(app, deck_id, to_send).await?
+        match send(app, deck_id, to_send).await {
+            Ok(n) => n,
+            Err(e) => {
+                if e == GONE {
+                    app.state::<Retries>()
+                        .lock()
+                        .unwrap()
+                        .insert(deck_id.to_string(), wanted);
+                    return Err("The phone disconnected. The rest goes when it's back.".into());
+                }
+                return Err(e);
+            }
+        }
     };
     let link = app.state::<Links>().lock().unwrap().get(deck_id).cloned();
     let link = link.ok_or("That phone isn't connected.")?;
@@ -265,6 +333,17 @@ pub async fn set_ambient(
         .await
         .map_err(|_| "The phone disconnected.".to_string())?;
     Ok(sent)
+}
+
+/// A Deck reported in: if a send to it was cut off, try that choice again (in the background).
+pub fn retry(app: &AppHandle, deck_id: &str) {
+    let Some(wanted) = app.state::<Retries>().lock().unwrap().remove(deck_id) else {
+        return;
+    };
+    let (app, deck_id) = (app.clone(), deck_id.to_string());
+    tauri::async_runtime::spawn(async move {
+        let _ = set_ambient(&app, &deck_id, wanted).await;
+    });
 }
 
 /// Handles a Deck's `mediaDone {transfer, ok, error?}`; anything else is ignored.
@@ -386,6 +465,14 @@ mod tests {
         msg["type"] = json!("settings");
         assert_eq!(msg["idleMinutes"], 10);
         assert_eq!(msg["type"], "settings");
+    }
+
+    #[test]
+    fn percent_stays_between_0_and_100() {
+        assert_eq!(percent(0, 1000), 0);
+        assert_eq!(percent(256 * 1024, 1024 * 1024), 25);
+        assert_eq!(percent(2000, 1000), 100);
+        assert_eq!(percent(0, 0), 100);
     }
 
     #[test]

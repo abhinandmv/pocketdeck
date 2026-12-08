@@ -61,14 +61,19 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
         )
     }
     private val link by lazy {
-        val receiver = MediaReceiver(java.io.File(filesDir, "ambient-receiving")) { bytes ->
-            runCatching { library.checkSpace(bytes) }.exceptionOrNull()?.message
-        }
+        val receiver = MediaReceiver(
+            java.io.File(filesDir, "ambient-receiving"),
+            canStore = { bytes -> runCatching { library.checkSpace(bytes) }.exceptionOrNull()?.message },
+            // Called on the socket's reader thread.
+            onProgress = { percent -> main.post { receiving.value = percent } },
+        )
         AgentLink(pairing, Finder(this), this, receiver)
     }
     private val ambient by lazy { mutableStateOf(AmbientSettings.load(this)) }
     private val libraryItems = mutableStateOf<List<MediaLibrary.Item>>(emptyList())
     private val selected = mutableStateOf<List<MediaLibrary.Item>>(emptyList())
+    /** Percent of media received from the computer, or null when nothing is arriving. */
+    private val receiving = mutableStateOf<Int?>(null)
     /** When the computer went away (elapsedRealtime), or 0 while connected. */
     private val awaySince = mutableLongStateOf(SystemClock.elapsedRealtime())
 
@@ -146,6 +151,7 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
                 settings,
                 libraryItems.value,
                 selected.value.size,
+                receiving.value,
                 onChange = { ambient.value = it; it.save(this); reportLibrary() },
                 onPair = { showSettings = false; scanQr() },
                 onDismiss = { showSettings = false },

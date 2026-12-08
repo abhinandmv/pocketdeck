@@ -31,6 +31,7 @@ fun SettingsSheet(
     settings: AmbientSettings,
     library: List<MediaLibrary.Item>,
     shown: Int,
+    receiving: Int?,
     onChange: (AmbientSettings) -> Unit,
     onPair: () -> Unit,
     onDismiss: () -> Unit,
@@ -62,6 +63,7 @@ fun SettingsSheet(
                 }
 
                 Label("Pictures and videos")
+                if (receiving != null) Text("Receiving from your computer… $receiving%")
                 Hint(
                     if (shown == 0) "None yet: Ambient shows the clock. Choose pictures and videos in PocketDeck on your computer."
                     else "Showing $shown${librarySize(library)} · chosen in PocketDeck on your computer",

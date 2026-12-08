@@ -31,6 +31,25 @@ class MediaReceiverTest {
     }
 
     @Test
+    fun reportsReceiveProgressThenIdle() {
+        val seen = mutableListOf<Int?>()
+        val r = MediaReceiver(incoming, onProgress = { seen.add(it) })
+        val a = ByteArray(300) { 1 }
+        val b = ByteArray(100) { 2 }
+        r.begin("t", listOf(expect("png", a), expect("png", b)))
+        a.toList().chunked(100).forEach { r.chunk(it.toByteArray()) }
+        r.chunk(b)
+        r.end("t").getOrThrow()
+        assertEquals(listOf(0, 25, 50, 75, 100, null), seen)
+
+        // Cut off (the Link dropped): the sheet stops showing it.
+        seen.clear()
+        r.begin("t2", listOf(expect("png", a)))
+        r.abort()
+        assertEquals(listOf(0, null), seen)
+    }
+
+    @Test
     fun takesASecondTransferOnTheSameConnection() {
         // One receiver lives as long as the connection: each transfer must start from its first file.
         val r = MediaReceiver(incoming)
@@ -70,7 +89,7 @@ class MediaReceiverTest {
 
     @Test
     fun refusesSetsThePhoneHasNoRoomFor() {
-        val r = MediaReceiver(incoming) { bytes -> if (bytes > 10) "The phone is nearly out of space." else null }
+        val r = MediaReceiver(incoming, canStore = { bytes -> if (bytes > 10) "The phone is nearly out of space." else null })
         r.begin("t", listOf(expect("mp4", ByteArray(11))))
         assertEquals("The phone is nearly out of space.", r.error)
         assertTrue(r.end("t").isFailure)

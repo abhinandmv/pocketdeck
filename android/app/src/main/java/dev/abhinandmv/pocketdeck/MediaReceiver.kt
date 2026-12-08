@@ -14,6 +14,8 @@ class MediaReceiver(
     private val incoming: File,
     /** Why there's no room for this many bytes, or null if there is. */
     private val canStore: (Long) -> String? = { null },
+    /** Percent of the transfer received, on each whole-percent change; null when it's over. */
+    private val onProgress: (Int?) -> Unit = {},
 ) {
     data class Expected(val ext: String, val size: Long, val sha256: String)
 
@@ -26,6 +28,8 @@ class MediaReceiver(
     private var written = 0L
     private var out: OutputStream? = null
     private var digest: MessageDigest? = null
+    private var received = 0L
+    private var shown = -1
 
     /** Why the current transfer is being refused, if it is. Pieces after a failure are ignored. */
     var error: String? = null
@@ -39,6 +43,8 @@ class MediaReceiver(
         index = 0 // each transfer starts at its first file, however many came before on this connection
         error = check(files) ?: canStore(files.sumOf { it.size })
         if (error != null) return
+        received = 0
+        report()
         incoming.mkdirs()
         openNext()
     }
@@ -51,6 +57,8 @@ class MediaReceiver(
         runCatching { out!!.write(bytes) }.onFailure { return fail("Couldn't save the media: ${it.message}") }
         digest!!.update(bytes)
         written += bytes.size
+        received += bytes.size
+        report()
         if (written == file.size) finishFile()
     }
 
@@ -69,6 +77,7 @@ class MediaReceiver(
         out?.close()
         out = null
         this.transfer = null
+        idle()
         if (result.isFailure) incoming.deleteRecursively()
         return result
     }
@@ -79,6 +88,7 @@ class MediaReceiver(
         closeQuietly()
         transfer = null
         error = null
+        idle()
         incoming.deleteRecursively()
     }
 
@@ -107,6 +117,20 @@ class MediaReceiver(
         if (got != files[index].sha256) return fail("A file was damaged on the way (checksum mismatch).")
         index++
         openNext()
+    }
+
+    private fun report() {
+        val total = files.sumOf { it.size }
+        val percent = if (total == 0L) 100 else (received * 100 / total).toInt()
+        if (percent != shown) {
+            shown = percent
+            onProgress(percent)
+        }
+    }
+
+    private fun idle() {
+        if (shown != -1) onProgress(null)
+        shown = -1
     }
 
     private fun fail(why: String) {

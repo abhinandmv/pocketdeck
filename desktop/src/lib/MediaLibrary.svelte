@@ -24,6 +24,17 @@
   let phoneNote = $state<Record<string, { text: string; error?: boolean }>>({});
   /** Files being added, in picking order: a tile each, with a ring as it's copied in. */
   let adding = $state<{ name: string; percent: number }[]>([]);
+  /** Sends to phones under way, by Deck ID: shown under that phone in the side panel. */
+  let sending = $state<Record<string, { file: number; files: number; percent: number }>>({});
+
+  $effect(() => {
+    type Progress = { deck: string; file: number; files: number; percent: number; done: boolean };
+    const stop = listen<Progress>("sendProgress", ({ payload: p }) => {
+      if (p.done) delete sending[p.deck];
+      else sending[p.deck] = { file: p.file, files: p.files, percent: p.percent };
+    });
+    return () => stop.then((f) => f());
+  });
 
   $effect(() => {
     const stop = listen<{ index: number; percent: number }>("addProgress", (e) => {
@@ -228,6 +239,12 @@
             <span class="muted small">Connect to change</span>
           {:else if !report}
             <span class="muted small">Waiting for the phone…</span>
+          {:else if sending[d.id]}
+            {@const p = sending[d.id]}
+            <span class="small sending">
+              Sending {p.files > 1 ? `${p.file} of ${p.files} · ` : ""}{p.percent}%
+              <button class="cancel" onclick={() => invoke("cancel_send", { deckId: d.id })}>Cancel</button>
+            </span>
           {:else if phoneNote[d.id]}
             <span class="small" class:error={phoneNote[d.id].error}>{phoneNote[d.id].text}</span>
           {:else}
@@ -388,6 +405,15 @@
   }
   .phone .small {
     grid-column: 1 / -1;
+  }
+  .sending {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .cancel {
+    font-size: 0.75rem;
+    padding: 0.1rem 0.5rem;
   }
   .only {
     font-size: 0.75rem;

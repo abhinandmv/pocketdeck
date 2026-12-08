@@ -78,6 +78,7 @@ impl Library {
     }
 
     /// Copies each file in (blocking: reads every byte). Bad files are reported, not fatal.
+    #[cfg(test)]
     pub fn add(&self, paths: &[PathBuf]) -> AddReport {
         self.add_with_progress(paths, |_, _| {})
     }
@@ -239,11 +240,7 @@ fn make_thumb(_video: &Path, _out: &Path) {}
 
 /// Whole percent of `size` done, 0–100 (an empty file counts as done).
 fn percent(done: u64, size: u64) -> u64 {
-    if size == 0 {
-        100
-    } else {
-        done.min(size) * 100 / size
-    }
+    (done.min(size) * 100).checked_div(size).unwrap_or(100)
 }
 
 /// `<64 hex>.<supported ext>`: anything else in the folder (or asked for) is ignored.

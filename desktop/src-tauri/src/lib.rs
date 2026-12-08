@@ -231,6 +231,12 @@ async fn set_ambient(app: AppHandle, deck_id: String, names: Vec<String>) -> Res
     media::set_ambient(&app, &deck_id, names).await
 }
 
+/// Stops the send to a phone; nothing half-sent is kept there.
+#[tauri::command]
+fn cancel_send(app: AppHandle, deck_id: String) {
+    media::cancel(&app, &deck_id);
+}
+
 /// Changes a phone's Ambient settings; the phone keeps only values it offers.
 #[tauri::command]
 async fn set_ambient_settings(
@@ -264,6 +270,8 @@ pub fn run() {
         .manage(watch::channel(None::<Muted>).0)
         .manage(media::Links::default())
         .manage(media::Pending::default())
+        .manage(media::Cancels::default())
+        .manage(media::Retries::default())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let agent = Arc::new(Agent::load(dir.clone()));
@@ -297,6 +305,7 @@ pub fn run() {
             app_icon,
             site_icon,
             set_ambient,
+            cancel_send,
             set_ambient_settings,
             library_items,
             library_add,
