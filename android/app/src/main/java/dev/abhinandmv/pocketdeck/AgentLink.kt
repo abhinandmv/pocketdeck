@@ -31,6 +31,8 @@ class AgentLink(
     private val main = Handler(Looper.getMainLooper())
     private var socket: WebSocket? = null
     private var connectedOn: Link? = null
+    /** The socket this Deck sent `pair` on; a `paired` reply is accepted only there. */
+    private var pairingOn: WebSocket? = null
     private var running = false
     private var generation = 0
     private var retryMs = 1_000L
@@ -81,10 +83,16 @@ class AgentLink(
         val msg = runCatching { JSONObject(text) }.getOrNull() ?: return run { webSocket.close(1000, null) }
         when (msg.optString("type")) {
             "challenge" -> {
+                if (pairing.pendingCode(link) != null) pairingOn = webSocket
                 val reply = pairing.helloOrPair(link, msg.optString("nonce"), Build.MODEL)
                 if (reply == null) webSocket.close(1000, null) else webSocket.send(reply)
             }
-            "paired" -> if (!pairing.savePaired(msg)) webSocket.close(1000, null)
+            "paired" -> {
+                // Unasked-for or mismatched answers could swap this Deck's trust anchor: refuse them.
+                val asked = pairingOn === webSocket
+                pairingOn = null
+                if (!asked || !pairing.savePaired(msg)) webSocket.close(1000, null)
+            }
             "pages" -> {
                 connectedOn = link
                 retryMs = 1_000L

@@ -75,7 +75,7 @@ If Gradle complains about the Java version, point `JAVA_HOME` at a JDK 17–21, 
 1. In the desktop app, tick **Let phones connect over Wi-Fi**. macOS may ask to allow incoming connections: allow them.
 2. Click **Pair a phone over Wi-Fi**, then on the phone tap **Pair over Wi-Fi** and scan the QR code.
 
-A phone paired over USB also learns the Wi-Fi details, so once Wi-Fi is on you can simply unplug it and it carries on over Wi-Fi. Plug it back in and it moves to USB. To cut a phone off, use **Forget** in the desktop app.
+A phone paired over USB also learns the Wi-Fi details, so once Wi-Fi is on you can simply unplug it and it carries on over Wi-Fi. Plug it back in and it moves to USB. To cut a phone off, use **Forget** in the desktop app. To move a phone to a different computer, pair it with that computer's QR code: once paired, a phone won't switch computers just by being plugged in.
 
 Wi-Fi traffic is encrypted (TLS), and the phone only trusts the certificate it saw when it paired. Some shared networks (college, office, hotel) block phones from reaching other devices; then only USB works.
 

@@ -67,6 +67,9 @@ class Pairing(context: Context) {
         val fingerprint = msg.optString("fingerprint")
         val port = msg.optInt("wifiPort")
         if (!isHex(token, 64) || !isHex(agentId, 16) || !isHex(fingerprint, 64) || port !in 1..65535) return false
+        // Only a QR scan (which carries the new fingerprint) can move this Deck to another computer;
+        // over USB, whatever answers on the local port can't replace the pinned certificate.
+        if (this.fingerprint.let { it != null && it != fingerprint }) return false
         val edit = prefs.edit()
             .putString("deckToken", token).putString("agentId", agentId)
             .putString("fingerprint", fingerprint).putInt("wifiPort", port)

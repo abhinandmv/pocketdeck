@@ -49,7 +49,13 @@ struct Code {
     expires: Instant,
 }
 
-const CODE_LIFETIME: Duration = Duration::from_secs(120);
+/// USB codes are redeemed by the Deck within seconds; QR codes need time to walk over and scan.
+fn code_lifetime(link: Link) -> Duration {
+    match link {
+        Link::Usb => Duration::from_secs(30),
+        Link::Wifi => Duration::from_secs(120),
+    }
+}
 
 pub struct Agent {
     dir: PathBuf,
@@ -97,12 +103,12 @@ impl Agent {
         }
     }
 
-    /// A one-time code, redeemable only on `link` and only for two minutes.
+    /// A one-time code, redeemable only on `link` and only briefly (see `code_lifetime`).
     pub fn issue_code(&self, link: Link) -> String {
         let value = random_hex(16);
         let mut codes = self.codes.lock().unwrap();
         codes.retain(|c| c.expires > Instant::now());
-        codes.push(Code { value: value.clone(), link, expires: Instant::now() + CODE_LIFETIME });
+        codes.push(Code { value: value.clone(), link, expires: Instant::now() + code_lifetime(link) });
         value
     }
 
@@ -225,6 +231,15 @@ pub mod tests {
 
         let wifi = agent.issue_code(Link::Wifi);
         assert!(agent.pair(&wifi, Link::Wifi, "bad id!", "Phone").is_none(), "unsafe Deck ID");
+    }
+
+    #[test]
+    fn expired_codes_are_refused() {
+        let agent = temp_agent();
+        let code = agent.issue_code(Link::Usb);
+        agent.codes.lock().unwrap()[0].expires = Instant::now() - Duration::from_secs(1);
+        assert!(agent.pair(&code, Link::Usb, "deck-1", "Phone").is_none());
+        assert!(code_lifetime(Link::Usb) <= Duration::from_secs(30), "USB codes must stay short-lived");
     }
 
     #[test]

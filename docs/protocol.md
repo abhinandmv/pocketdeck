@@ -19,12 +19,12 @@ The Agent's TLS certificate is self-signed and kept in its app data folder. `age
 
 ## Pairing
 
-Pairing gives each Deck its own token. It always starts from a **pairing code**: 16 random bytes (hex), single-use, valid for 2 minutes, and redeemable only on the Link it was issued for.
+Pairing gives each Deck its own token. It always starts from a **pairing code**: 16 random bytes (hex), single-use, valid for 30 seconds (USB) or 2 minutes (QR), and redeemable only on the Link it was issued for.
 
-- **USB**: each time a phone appears, the Agent opens the Deck app with `am start ... --es code <code>`.
+- **USB**: each time a phone appears, the Agent opens the Deck app with `am start ... --es code <code>`, passing the code to `adb shell` on stdin so it never appears in a command line on the computer.
 - **Wi-Fi**: the Agent window shows a QR code with `pocketdeck://pair?v=1&a=<agentId>&h=<ip>&p=47322&f=<fingerprint>&c=<code>`, scanned by the Deck's own scanner. The Deck checks every field before using it.
 
-A Deck keeps its existing token until a new Pairing succeeds, so a bad code can't unpair it. "Forget" in the Agent deletes a Deck's token and closes its connection at the next ping.
+A Deck keeps its existing token until a new Pairing succeeds, so a bad code can't unpair it. A Deck accepts `paired` only on the connection where it just sent `pair`, and over USB only with the certificate fingerprint it already has, so only a QR scan moves it to another computer. "Forget" in the Agent deletes a Deck's token and closes its connection at the next ping.
 
 ## Handshake
 

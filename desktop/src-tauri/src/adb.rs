@@ -4,7 +4,8 @@ use std::{
     collections::BTreeSet,
     sync::Arc,
     path::{Path, PathBuf},
-    process::Command,
+    io::Write,
+    process::{Command, Stdio},
     time::Duration,
 };
 
@@ -62,17 +63,30 @@ fn tick(adb: &Path, agent: &Agent, prev: BTreeSet<String>) -> Result<BTreeSet<St
             continue; // try again next tick
         }
         if !prev.contains(serial) {
-            // Brings the Deck app to the front with a one-time USB pairing code. The code is
-            // visible in this command line, but it is single-use, short-lived and redeemable
-            // only over USB, and the Deck redeems it within seconds.
-            let code = agent.issue_code(Link::Usb);
-            let _ = Command::new(adb)
-                .args(["-s", serial, "shell", "am", "start", "-n", DECK_ACTIVITY, "--es", "code", &code])
-                .output();
+            // Brings the Deck app to the front with a one-time USB pairing code.
+            open_deck(adb, serial, &agent.issue_code(Link::Usb));
         }
         now.insert(serial.to_string());
     }
     Ok(now)
+}
+
+/// The code goes in on stdin, not as an argument: other accounts on this computer can read
+/// any process's command line. (On the phone, apps can't see other processes' arguments.)
+fn open_deck(adb: &Path, serial: &str, code: &str) {
+    let script = format!(r#"read -r c; am start -n {DECK_ACTIVITY} --es code "$c""#);
+    let child = Command::new(adb)
+        .args(["-s", serial, "shell", &script])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    if let Ok(mut child) = child {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = writeln!(stdin, "{code}");
+        } // stdin closes here, so `read` returns
+        let _ = child.wait();
+    }
 }
 
 /// Serials of phones that are authorized and online (skips `unauthorized`, `offline` and header lines).
