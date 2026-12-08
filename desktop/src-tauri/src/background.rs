@@ -8,7 +8,9 @@ use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
-use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+#[cfg(target_os = "macos")]
+use tauri_plugin_autostart::MacosLauncher;
+use tauri_plugin_autostart::ManagerExt;
 
 /// Passed when started at login: run quietly, with no window.
 const HIDDEN: &str = "--hidden";
@@ -16,11 +18,12 @@ const HIDDEN: &str = "--hidden";
 const NO_TRAY: &str = "tray-hidden";
 
 pub fn autostart_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
-    // A LaunchAgent, not a Login Item: it needs no permission prompt on macOS.
-    tauri_plugin_autostart::Builder::new()
-        .macos_launcher(MacosLauncher::LaunchAgent)
-        .arg(HIDDEN)
-        .build()
+    let builder = tauri_plugin_autostart::Builder::new().arg(HIDDEN);
+    // A LaunchAgent, not a Login Item: it needs no permission prompt. (macOS only; Windows and
+    // Linux have one way each.)
+    #[cfg(target_os = "macos")]
+    let builder = builder.macos_launcher(MacosLauncher::LaunchAgent);
+    builder.build()
 }
 
 /// Shows (and focuses) the main window.
