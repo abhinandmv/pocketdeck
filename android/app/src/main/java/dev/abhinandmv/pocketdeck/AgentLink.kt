@@ -35,8 +35,8 @@ class AgentLink(
         fun result(keyId: String, ok: Boolean)
         fun muted(muted: Muted)
 
-        /** A verified media set from the Agent is waiting in [ready]; swap it in. Off the main thread. */
-        fun mediaReceived(ready: java.io.File)
+        /** Media from the Agent arrived intact: add it to the library as the selection. Off the main thread. */
+        fun mediaReceived(files: List<MediaReceiver.Received>)
     }
 
     // Pings make a pulled cable or a lost Wi-Fi show up as a failure within seconds.
@@ -155,9 +155,10 @@ class AgentLink(
             "mediaEnd" -> {
                 val reply = JSONObject().put("type", "mediaDone").put("transfer", transfer)
                 media.end(transfer)
-                    .mapCatching { ready -> events.mediaReceived(ready) }
+                    .mapCatching { files -> events.mediaReceived(files) }
                     .onSuccess { reply.put("ok", true) }
                     .onFailure { reply.put("ok", false).put("error", it.message ?: "Couldn't save the media.") }
+                media.abort() // clears whatever the library didn't take
                 webSocket.send(reply.toString())
             }
         }

@@ -25,8 +25,9 @@ class MediaReceiverTest {
         picture.toList().chunked(256).forEach { r.chunk(it.toByteArray()) }
         r.chunk(video)
         val done = r.end("t1").getOrThrow()
-        assertEquals(listOf("000.png", "001.mp4", "002.mp4"), done.list()!!.sorted())
-        assertTrue(File(done, "000.png").readBytes().contentEquals(picture))
+        assertEquals(listOf("000.png", "001.mp4", "002.mp4"), done.map { it.file.name })
+        assertTrue(done[0].file.readBytes().contentEquals(picture))
+        assertEquals(sha(picture), done[0].expected.sha256)
     }
 
     @Test
@@ -48,6 +49,14 @@ class MediaReceiverTest {
         short.begin("t", listOf(expect("png", bytes)))
         short.chunk("hel".toByteArray())
         assertTrue("a missing piece fails", short.end("t").isFailure)
+    }
+
+    @Test
+    fun refusesSetsThePhoneHasNoRoomFor() {
+        val r = MediaReceiver(incoming) { bytes -> if (bytes > 10) "The phone is nearly out of space." else null }
+        r.begin("t", listOf(expect("mp4", ByteArray(11))))
+        assertEquals("The phone is nearly out of space.", r.error)
+        assertTrue(r.end("t").isFailure)
     }
 
     @Test

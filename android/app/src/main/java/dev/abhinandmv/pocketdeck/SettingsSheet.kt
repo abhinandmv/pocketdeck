@@ -1,6 +1,28 @@
 package dev.abhinandmv.pocketdeck
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,11 +52,13 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun SettingsSheet(
     settings: AmbientSettings,
-    mediaCount: Int,
+    library: List<MediaLibrary.Item>,
+    selected: Set<String>,
     busy: String?,
     onChange: (AmbientSettings) -> Unit,
-    onChooseMedia: () -> Unit,
-    onClearMedia: () -> Unit,
+    onAddMedia: () -> Unit,
+    onToggle: (name: String, on: Boolean) -> Unit,
+    onDelete: (name: String) -> Unit,
     onPair: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -66,12 +90,15 @@ fun SettingsSheet(
 
                 Label("Pictures and videos")
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = onChooseMedia, enabled = busy == null) { Text(if (mediaCount == 0) "Choose…" else "Choose again…") }
-                    if (mediaCount > 0 && busy == null) TextButton(onClick = onClearMedia) { Text("Remove all") }
-                    Text(busy ?: if (mediaCount == 0) "None yet: Ambient shows the clock" else "$mediaCount chosen", color = Color.Gray)
+                    OutlinedButton(onClick = onAddMedia, enabled = busy == null) { Text("Add…") }
+                    Text(busy ?: librarySummary(library, selected), color = Color.Gray)
+                }
+                if (library.isNotEmpty()) {
+                    Hint("Tap to show or hide in Ambient. Everything stays here until you delete it.")
+                    LibraryGrid(library, selected, onToggle, onDelete)
                 }
 
-                if (mediaCount > 1) {
+                if (selected.size > 1) {
                     Label("Change picture")
                     Choices(
                         AmbientSettings.ROTATE_CHOICES.map { it to if (it == 0) "Never" else if (it < 60) "${it}s" else "${it / 60} min" },
@@ -88,6 +115,61 @@ fun SettingsSheet(
                 TextButton(onClick = onPair) { Text("Pair with a computer over Wi-Fi") }
             }
         }
+    }
+}
+
+private fun librarySummary(library: List<MediaLibrary.Item>, selected: Set<String>): String {
+    if (library.isEmpty()) return "None yet: Ambient shows the clock"
+    val mb = library.sumOf { it.size } / (1024.0 * 1024.0)
+    val size = if (mb < 10) "%.1f MB".format(mb) else "%.0f MB".format(mb)
+    return "${library.size} in library · ${selected.size} shown · $size"
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LibraryGrid(
+    library: List<MediaLibrary.Item>,
+    selected: Set<String>,
+    onToggle: (String, Boolean) -> Unit,
+    onDelete: (String) -> Unit,
+) {
+    val images = rememberMediaImages()
+    var confirmDelete by remember { mutableStateOf<MediaLibrary.Item?>(null) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        library.forEach { item ->
+            val on = item.name in selected
+            Box(
+                Modifier.size(84.dp).clip(RoundedCornerShape(10.dp))
+                    .border(if (on) 3.dp else 1.dp, if (on) Color(0xFF3DDC84) else Color.DarkGray, RoundedCornerShape(10.dp))
+                    .clickable { onToggle(item.name, !on) }
+                    .semantics { contentDescription = (if (item.isVideo) "Video" else "Picture") + if (on) ", shown" else ", not shown" },
+            ) {
+                AsyncImage(item.file, null, imageLoader = images, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(if (on) 1f else 0.45f))
+                if (on) Badge("✓", Color(0xFF3DDC84), Modifier.align(Alignment.TopStart))
+                if (item.isVideo) Badge("▶", Color.Black.copy(alpha = 0.6f), Modifier.align(Alignment.BottomStart))
+                Box(
+                    Modifier.align(Alignment.TopEnd).size(28.dp).clickable { confirmDelete = item }
+                        .semantics { contentDescription = "Delete" },
+                    contentAlignment = Alignment.Center,
+                ) { Badge("✕", Color.Black.copy(alpha = 0.6f)) }
+            }
+        }
+    }
+    confirmDelete?.let { item ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text(if (item.isVideo) "Delete this video?" else "Delete this picture?") },
+            text = { Text("It's removed from the phone. You can add it again later.") },
+            confirmButton = { TextButton(onClick = { onDelete(item.name); confirmDelete = null }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun Badge(text: String, background: Color, modifier: Modifier = Modifier) {
+    Box(modifier.padding(4.dp).size(20.dp).clip(CircleShape).background(background), contentAlignment = Alignment.Center) {
+        Text(text, color = Color.White, fontSize = 11.sp)
     }
 }
 

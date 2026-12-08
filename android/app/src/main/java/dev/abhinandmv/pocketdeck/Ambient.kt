@@ -2,7 +2,6 @@ package dev.abhinandmv.pocketdeck
 
 import android.content.Context
 import android.media.MediaPlayer
-import android.net.Uri
 import android.os.Build
 import android.widget.VideoView
 import androidx.compose.animation.Crossfade
@@ -41,6 +40,7 @@ import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.gif.AnimatedImageDecoder
 import coil3.gif.GifDecoder
+import coil3.video.VideoFrameDecoder
 import kotlinx.coroutines.delay
 import java.io.File
 import java.text.DateFormat
@@ -99,75 +99,24 @@ fun shouldShowAmbient(settings: AmbientSettings, now: Long, lastTouch: Long, awa
 /** Long enough to ride out a USB↔Wi-Fi switch or a PC app restart without flashing Ambient. */
 const val AWAY_GRACE_MS = 10_000L
 
-/** Ambient media: copies of the picked files, so they keep working if the originals are deleted. */
-object AmbientMedia {
-    private const val MAX_FILE_BYTES = 500L * 1024 * 1024
-    private val VIDEO = setOf("mp4", "webm", "mkv", "3gp", "mov")
-
-    private fun dir(context: Context) = File(context.filesDir, "ambient")
-
-    fun list(context: Context): List<File> = dir(context).listFiles()?.filter { it.isFile }?.sortedBy { it.name } ?: emptyList()
-
-    fun isVideo(file: File) = file.extension.lowercase() in VIDEO
-
-    /**
-     * Replaces the current set with copies of [uris]. Copies go to a fresh folder first, so a
-     * failure part-way leaves the old set in place. Runs on a background thread. Returns how
-     * many files were kept, or an error message.
-     */
-    fun replace(context: Context, uris: List<Uri>): Result<Int> = runCatching {
-        val incoming = File(context.filesDir, "ambient-incoming").apply { deleteRecursively(); mkdirs() }
-        var kept = 0
-        uris.forEachIndexed { i, uri ->
-            val type = context.contentResolver.getType(uri) ?: ""
-            val ext = when {
-                type == "image/gif" -> "gif"
-                type.startsWith("image/") -> type.removePrefix("image/").substringBefore(';').ifEmpty { "jpg" }
-                type.startsWith("video/") -> type.removePrefix("video/").substringBefore(';').let { if (it == "quicktime") "mov" else it }
-                else -> return@forEachIndexed // not a picture or video
-            }
-            val target = File(incoming, "%03d.%s".format(i, ext))
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                target.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var total = 0L
-                    while (true) {
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        total += n
-                        require(total <= MAX_FILE_BYTES) { "A video is bigger than 500 MB." }
-                        output.write(buffer, 0, n)
-                    }
-                }
-            }
-            kept++
-        }
-        install(context, incoming)
-        kept
-    }
-
-    /** Swaps a complete, checked set in for the current one (from the phone's picker or the PC). */
-    @Synchronized
-    fun install(context: Context, ready: File) {
-        val current = dir(context)
-        current.deleteRecursively()
-        check(ready.renameTo(current)) { "Couldn't save the media." }
-    }
-
-    fun clear(context: Context) {
-        dir(context).deleteRecursively()
+/** Pictures, GIFs (animated on Android 7 too) and video frames, for Ambient and the thumbnails. */
+@Composable
+fun rememberMediaImages(): ImageLoader {
+    val context = LocalContext.current
+    return remember {
+        ImageLoader.Builder(context).components {
+            if (Build.VERSION.SDK_INT >= 28) add(AnimatedImageDecoder.Factory()) else add(GifDecoder.Factory())
+            add(VideoFrameDecoder.Factory())
+        }.build()
     }
 }
 
-/** Full-screen Ambient: the picked media (rotating or fixed), an optional drifting clock. */
+fun isVideo(file: File) = file.extension.lowercase() in MediaReceiver.VIDEOS
+
+/** Full-screen Ambient: the Ambient selection (rotating or fixed), an optional drifting clock. */
 @Composable
 fun AmbientScreen(media: List<File>, settings: AmbientSettings, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val images = remember {
-        ImageLoader.Builder(context).components {
-            if (Build.VERSION.SDK_INT >= 28) add(AnimatedImageDecoder.Factory()) else add(GifDecoder.Factory())
-        }.build()
-    }
+    val images = rememberMediaImages()
     var index by remember(media) { mutableIntStateOf(0) }
     LaunchedEffect(media, settings.rotateSeconds) {
         if (settings.rotateSeconds == 0 || media.size < 2) return@LaunchedEffect
@@ -191,7 +140,7 @@ fun AmbientScreen(media: List<File>, settings: AmbientSettings, modifier: Modifi
                     translationX = (t - 0.5f) * 24.dp.toPx()
                     translationY = (0.5f - t) * 12.dp.toPx()
                 }
-                if (AmbientMedia.isVideo(shown)) {
+                if (isVideo(shown)) {
                     LoopingVideo(shown, moving)
                 } else {
                     AsyncImage(shown, contentDescription = null, imageLoader = images, contentScale = ContentScale.Crop, modifier = moving)

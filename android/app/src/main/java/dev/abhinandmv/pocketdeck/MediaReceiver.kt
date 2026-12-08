@@ -10,8 +10,15 @@ import java.security.MessageDigest
  * [incoming]; nothing replaces the current set until every file has arrived intact.
  * Plain JVM code (no Android), so it's unit-tested on the computer.
  */
-class MediaReceiver(private val incoming: File) {
+class MediaReceiver(
+    private val incoming: File,
+    /** Why there's no room for this many bytes, or null if there is. */
+    private val canStore: (Long) -> String? = { null },
+) {
     data class Expected(val ext: String, val size: Long, val sha256: String)
+
+    /** A file that arrived intact: [expected]'s checksum matches it. */
+    data class Received(val file: File, val expected: Expected)
 
     private var transfer: String? = null
     private var files: List<Expected> = emptyList()
@@ -29,7 +36,7 @@ class MediaReceiver(private val incoming: File) {
         abort()
         this.transfer = transfer
         this.files = files
-        error = check(files)
+        error = check(files) ?: canStore(files.sumOf { it.size })
         if (error != null) return
         incoming.mkdirs()
         openNext()
@@ -46,14 +53,17 @@ class MediaReceiver(private val incoming: File) {
         if (written == file.size) finishFile()
     }
 
-    /** The folder holding the verified set, ready to swap in, or why the transfer failed. */
+    /**
+     * The verified files, ready to go into the library (call [abort] afterwards to clear up), or
+     * why the transfer failed.
+     */
     @Synchronized
-    fun end(transfer: String): Result<File> {
+    fun end(transfer: String): Result<List<Received>> {
         val result = when {
             transfer != this.transfer -> Result.failure(IllegalStateException("That isn't the transfer in progress."))
             error != null -> Result.failure(IllegalStateException(error))
             index < files.size -> Result.failure(IllegalStateException("Some of the media didn't arrive."))
-            else -> Result.success(incoming)
+            else -> Result.success(files.mapIndexed { i, e -> Received(File(incoming, "%03d.%s".format(i, e.ext)), e) })
         }
         out?.close()
         out = null

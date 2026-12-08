@@ -42,9 +42,9 @@ A Deck keeps its existing token until a new Pairing succeeds, so a bad code can'
 | Deck → Agent | `press` | `{keyId}`. The **only** way a Deck asks for something to happen. The Agent looks the Action up itself. |
 | Agent → Deck | `result` | `{keyId, ok}`. The Deck flashes the Key red when `ok` is false; the error itself stays in the Agent window, since its text can name the command or URL. A shell command fails if it exits non-zero within 10 s; one still running after 10 s counts as OK. |
 | Agent → Deck | `state` | `{muted: {mic, speaker}}`. Sent after the handshake and whenever it changes; the Agent checks about once a second while a Deck is connected, so mutes made elsewhere show too. Toggle Keys draw from it (red, 🔇 / crossed-out 🎙️ when muted). |
-| Agent → Deck | `mediaBegin` | `{transfer, files: [{ext, size, sha256}]}`. A new Ambient media set for this Deck, replacing its current one. Up to 50 files, 500 MB each, pictures and videos only (by extension). Nothing on the computer (paths, names) is sent; the Deck names the files itself. |
+| Agent → Deck | `mediaBegin` | `{transfer, files: [{ext, size, sha256}]}`. Ambient media for this Deck's Media library; once it arrives it becomes the Deck's Ambient selection (nothing already in the library is removed, and a file it already has is kept once). Up to 50 files, 500 MB each, pictures and videos only (by extension). Nothing on the computer (paths, names) is sent; the Deck names the files itself. |
 | Agent → Deck | *(binary)* | The files' bytes, in order, in pieces of up to 256 KiB. Each file ends when its announced `size` is reached and must match its `sha256`. |
-| Agent → Deck | `mediaEnd` | `{transfer}`. The Deck swaps the set in only if every file arrived intact; otherwise it keeps its current set. A Link that drops mid-transfer also keeps the current set. |
+| Agent → Deck | `mediaEnd` | `{transfer}`. The Deck adds the files only if every one arrived intact, and refuses the set if it would leave the phone nearly full; otherwise its library and selection stay as they were. A Link that drops mid-transfer changes nothing either. |
 | Deck → Agent | `mediaDone` | `{transfer, ok, error?}`. The Agent shows `error` in its window only. |
 | Agent → Deck | `settings` | Display mode (Deck only, Ambient only, Auto) and idle timeout, saved on the Deck. *(planned)* |
 

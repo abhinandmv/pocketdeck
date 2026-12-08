@@ -41,5 +41,6 @@ dependencies {
     // Coil 3.7 needs compileSdk 37.1 too (same reason as the BOM pin above).
     implementation("io.coil-kt.coil3:coil-compose:3.6.3")
     implementation("io.coil-kt.coil3:coil-gif:3.6.3")
+    implementation("io.coil-kt.coil3:coil-video:3.6.3")
     testImplementation("junit:junit:4.13.2")
 }

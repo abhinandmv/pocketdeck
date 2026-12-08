@@ -52,11 +52,25 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
     private val flashes = mutableStateMapOf<String, Color>()
     private val muted = mutableStateOf(Muted())
     private val main = Handler(Looper.getMainLooper())
+    private val library by lazy {
+        val store = getSharedPreferences("ambient", MODE_PRIVATE)
+        MediaLibrary(
+            java.io.File(filesDir, "library"),
+            object : MediaLibrary.SelectionStore {
+                override fun load() = store.getString("selection", "")!!.split('\n').filter { it.isNotEmpty() }
+                override fun save(names: List<String>) = store.edit().putString("selection", names.joinToString("\n")).apply()
+            },
+        )
+    }
     private val link by lazy {
-        AgentLink(pairing, Finder(this), this, MediaReceiver(java.io.File(filesDir, "ambient-receiving")))
+        val receiver = MediaReceiver(java.io.File(filesDir, "ambient-receiving")) { bytes ->
+            runCatching { library.checkSpace(bytes) }.exceptionOrNull()?.message
+        }
+        AgentLink(pairing, Finder(this), this, receiver)
     }
     private val ambient by lazy { mutableStateOf(AmbientSettings.load(this)) }
-    private val media by lazy { mutableStateOf(AmbientMedia.list(this)) }
+    private val libraryItems = mutableStateOf<List<MediaLibrary.Item>>(emptyList())
+    private val selected = mutableStateOf<List<MediaLibrary.Item>>(emptyList())
     private val copying = mutableStateOf<String?>(null)
     /** When the computer went away (elapsedRealtime), or 0 while connected. */
     private val awaySince = mutableLongStateOf(SystemClock.elapsedRealtime())
@@ -64,12 +78,19 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
     // The system photo picker where there is one, else the file picker: no storage permission needed.
     private val pickMedia = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
         if (uris.isEmpty()) return@registerForActivityResult
-        copying.value = "Copying ${uris.size}…"
+        copying.value = "Adding ${uris.size}…"
         lifecycleScope.launch(Dispatchers.IO) {
-            val result = AmbientMedia.replace(applicationContext, uris)
+            // Added to the library and ticked; what was already there stays.
+            val result = runCatching {
+                val added = uris.mapNotNull { uri ->
+                    val ext = extensionOf(contentResolver.getType(uri)) ?: return@mapNotNull null
+                    contentResolver.openInputStream(uri)?.use { library.add(it, ext) }
+                }
+                library.select(library.selected().map { it.name } + added.map { it.name })
+            }
             withContext(Dispatchers.Main) {
-                media.value = AmbientMedia.list(this@MainActivity)
-                copying.value = result.exceptionOrNull()?.let { "Couldn't copy: ${it.message}" }
+                refreshLibrary()
+                copying.value = result.exceptionOrNull()?.let { "Couldn't add: ${it.message}" }
             }
         }
     }
@@ -87,6 +108,10 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         fullScreen()
         takeUsbCode(intent)
+        lifecycleScope.launch(Dispatchers.IO) {
+            library.migrateFrom(java.io.File(filesDir, "ambient")) // media from before the library
+            withContext(Dispatchers.Main) { refreshLibrary() }
+        }
         // The last layout, so the phone shows its Keys (greyed out) before it connects.
         pages.value = parsePages(prefs.getString("pages", null))
         setContent { Root() }
@@ -129,7 +154,7 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
             DeckScreen(pages.value, connected.value, status.value, flashes, muted.value, ::press, ::scanQr) { showSettings = true }
             if (showAmbient) {
                 AmbientScreen(
-                    media.value,
+                    selected.value.map { it.file },
                     settings,
                     // Takes the waking tap, so it never presses the Key underneath.
                     Modifier.clickable(remember { MutableInteractionSource() }, indication = null) {
@@ -142,11 +167,13 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
         if (showSettings) {
             SettingsSheet(
                 settings,
-                media.value.size,
+                libraryItems.value,
+                selected.value.map { it.name }.toSet(),
                 copying.value,
                 onChange = { ambient.value = it; it.save(this) },
-                onChooseMedia = { pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
-                onClearMedia = { AmbientMedia.clear(this); media.value = emptyList() },
+                onAddMedia = { pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
+                onToggle = { name, on -> library.setSelected(name, on); refreshLibrary() },
+                onDelete = { name -> library.delete(name); refreshLibrary() },
                 onPair = { showSettings = false; scanQr() },
                 onDismiss = { showSettings = false },
             )
@@ -167,9 +194,28 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
         prefs.edit().putString("pages", json).apply()
     }
 
-    override fun mediaReceived(ready: java.io.File) {
-        AmbientMedia.install(this, ready)
-        main.post { media.value = AmbientMedia.list(this) }
+    /** Media sent from the PC goes into the library and becomes the Ambient selection. */
+    override fun mediaReceived(files: List<MediaReceiver.Received>) {
+        val names = files.map { library.addVerified(it.file, it.expected.sha256, it.expected.ext).name }
+        library.select(names)
+        main.post { refreshLibrary() }
+    }
+
+    private fun refreshLibrary() {
+        libraryItems.value = library.items()
+        selected.value = library.selected()
+    }
+
+    /** The file extension for a picked item's type, or null if it isn't a picture or video. */
+    private fun extensionOf(type: String?): String? {
+        val t = type?.lowercase() ?: return null
+        val ext = when {
+            t.startsWith("image/") -> t.removePrefix("image/").substringBefore(';').replace("jpeg", "jpg")
+            t == "video/quicktime" -> "mov"
+            t.startsWith("video/") -> t.removePrefix("video/").substringBefore(';').replace("x-matroska", "mkv")
+            else -> return null
+        }
+        return ext.takeIf { it in MediaReceiver.IMAGES || it in MediaReceiver.VIDEOS }
     }
 
     override fun muted(muted: Muted) {
