@@ -82,6 +82,9 @@ fn client(public_only: bool) -> ureq::Agent {
         .tls_config(tls)
         .timeout_global(Some(Duration::from_secs(6)))
         .max_redirects(5)
+        // Never through a proxy: the Guard would then check the proxy's address, not the
+        // site's, and the proxy would connect anywhere (#1). Icons are skipped on proxy-only networks.
+        .proxy(None)
         .build();
     let resolver = Guard {
         public_only,
@@ -387,6 +390,13 @@ mod tests {
         ] {
             assert!(!typed_as_local(typed), "{typed} isn't local");
         }
+    }
+
+    #[test]
+    fn icon_fetches_never_use_a_proxy() {
+        // HTTPS_PROXY etc. would otherwise be picked up from the environment (#1).
+        assert!(client(true).config().proxy().is_none());
+        assert!(client(false).config().proxy().is_none());
     }
 
     #[test]
