@@ -38,6 +38,8 @@ pub struct AddReport {
     pub duplicates: usize,
     /// One message per file that couldn't be added.
     pub problems: Vec<String>,
+    /// The library item each picked file is now (added or already there), in picking order.
+    pub names: Vec<String>,
 }
 
 impl Library {
@@ -76,16 +78,22 @@ impl Library {
         let mut report = AddReport::default();
         for path in paths {
             match self.add_one(path) {
-                Ok(true) => report.added += 1,
-                Ok(false) => report.duplicates += 1,
+                Ok((true, name)) => {
+                    report.added += 1;
+                    report.names.push(name);
+                }
+                Ok((false, name)) => {
+                    report.duplicates += 1;
+                    report.names.push(name);
+                }
                 Err(e) => report.problems.push(e),
             }
         }
         report
     }
 
-    /// True if copied in, false if it was already there.
-    fn add_one(&self, path: &Path) -> Result<bool, String> {
+    /// The item's library name, and true if copied in or false if it was already there.
+    fn add_one(&self, path: &Path) -> Result<(bool, String), String> {
         let name = display_name(path);
         let ext = path
             .extension()
@@ -126,12 +134,17 @@ impl Library {
         let result = match copied {
             Ok(sha) => {
                 let _one = self.lock.lock().unwrap();
-                let target = self.dir.join(format!("{sha}.{ext}"));
+                let item = format!("{sha}.{ext}");
+                let target = self.dir.join(&item);
                 if target.exists() {
-                    Ok(false)
+                    Ok((false, item))
                 } else {
                     let newest = self.newest_modified();
-                    fs::rename(&temp, &target).map_err(|e| e.to_string())?;
+                    // No early return here: the temporary file is removed below either way.
+                    if let Err(e) = fs::rename(&temp, &target) {
+                        let _ = fs::remove_file(&temp);
+                        return Err(format!("Couldn't save \"{name}\": {e}"));
+                    }
                     // Listed by modification time: keep the order things were added even when
                     // several land within the same second.
                     let stamp = SystemTime::now().max(newest + Duration::from_secs(1));
@@ -139,7 +152,7 @@ impl Library {
                         .write(true)
                         .open(&target)
                         .and_then(|f| f.set_modified(stamp));
-                    Ok(true)
+                    Ok((true, item))
                 }
             }
             Err(e) => Err(format!("Couldn't copy \"{name}\": {e}")),
@@ -214,6 +227,10 @@ mod tests {
         // Same bytes under another name: one copy.
         let again = lib.add(&[a, file(&src, "copy-of-sunset.png", b"sunset")]);
         assert_eq!((again.added, again.duplicates), (0, 2));
+        // Both picks name the same item, so the window can tick it.
+        assert_eq!(again.names.len(), 2);
+        assert_eq!(again.names[0], again.names[1]);
+        assert_eq!(report.names[0], again.names[0]);
 
         let items = lib.items();
         assert_eq!(items.len(), 2);
