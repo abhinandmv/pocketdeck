@@ -51,7 +51,6 @@ export const PRESET_GROUPS: { title: string; presets: Preset[] }[] = [
           presets: [
             mac("Screenshot (area)", "Screenshot", "📸", ["cmd", "shift"], "4"),
             mac("Lock screen", "Lock", "🔒", ["ctrl", "cmd"], "q"),
-            mac("Mission Control", "Mission Control", "🪟", ["ctrl"], "up"),
             mac("Spotlight", "Spotlight", "🔍", ["cmd"], "space"),
           ],
         },

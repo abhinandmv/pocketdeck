@@ -1,18 +1,20 @@
 //! Icons for the editor: an installed app's own icon, or a website's tab icon. Both come back
 //! as `data:` URLs; the editor shrinks them to the 128×128 PNG a Key stores.
 
-use std::{
-    net::{IpAddr, ToSocketAddrs},
-    process::Command,
-    sync::Arc,
-    time::Duration,
-};
+use std::{io, net::IpAddr, process::Command, sync::Arc, time::Duration};
 
 use tokio_rustls::rustls::crypto::ring;
+use ureq::{
+    config::Config,
+    http::Uri,
+    unversioned::{
+        resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver},
+        transport::{DefaultConnector, NextTimeout},
+    },
+};
 
 const MAX_PAGE: u64 = 1024 * 1024;
 const MAX_ICON: u64 = 512 * 1024;
-const MAX_REDIRECTS: usize = 5;
 
 /// macOS: asks the system for the icon of an app, given its path or the name `open -a` takes.
 pub fn app_icon(app: &str) -> Result<String, String> {
@@ -48,12 +50,12 @@ pub fn app_icon(app: &str) -> Result<String, String> {
 pub fn site_icon(url: &str) -> Result<String, String> {
     let origin =
         origin_of(url).ok_or("Icons need a web address starting with http:// or https://.")?;
-    // A public site may not steer us onto this computer or the home network (its icon links and
-    // redirects are its choice, not the user's). A site the user typed as local stays allowed.
-    let public_only = is_public(&origin);
-    let agent = client();
-    let page = fetch(&agent, url, MAX_PAGE, public_only)
-        .map(|(_, body)| String::from_utf8_lossy(&body).into_owned());
+    // Only a site the user typed as local (a local IP, localhost, *.local) may use the local
+    // network. Any other site can't steer us there: not by its icon links, its redirects, or
+    // what its name resolves to.
+    let agent = client(!typed_as_local(&origin));
+    let page =
+        fetch(&agent, url, MAX_PAGE).map(|(_, body)| String::from_utf8_lossy(&body).into_owned());
     let candidates = page
         .map(|html| icon_links(&html))
         .unwrap_or_default()
@@ -61,7 +63,7 @@ pub fn site_icon(url: &str) -> Result<String, String> {
         .map(|href| resolve(&origin, url, &href))
         .chain(std::iter::once(format!("{origin}/favicon.ico")));
     for candidate in candidates {
-        if let Ok((kind, bytes)) = fetch(&agent, &candidate, MAX_ICON, public_only) {
+        if let Ok((kind, bytes)) = fetch(&agent, &candidate, MAX_ICON) {
             if kind.starts_with("image/") && !bytes.is_empty() {
                 return Ok(format!("data:{kind};base64,{}", base64(&bytes)));
             }
@@ -70,47 +72,52 @@ pub fn site_icon(url: &str) -> Result<String, String> {
     Err("That site doesn't seem to have an icon.".into())
 }
 
-fn client() -> ureq::Agent {
+fn client(public_only: bool) -> ureq::Agent {
     // The same crypto as the Wi-Fi listener, so there's one TLS stack to build (no C toolchain).
     #[allow(deprecated)]
     let tls = ureq::tls::TlsConfig::builder()
         .unversioned_rustls_crypto_provider(Arc::new(ring::default_provider()))
         .build();
-    ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .tls_config(tls)
         .timeout_global(Some(Duration::from_secs(6)))
-        .max_redirects(0) // followed by hand in `fetch`, so each hop is checked
-        .build()
-        .new_agent()
+        .max_redirects(5)
+        .build();
+    let resolver = Guard {
+        public_only,
+        inner: DefaultResolver::default(),
+    };
+    ureq::Agent::with_parts(config, DefaultConnector::new(), resolver)
 }
 
-fn fetch(
-    agent: &ureq::Agent,
-    url: &str,
-    limit: u64,
+/// Resolves names as usual, then refuses local addresses. The connection goes to exactly the
+/// addresses checked here (for every redirect too), so a DNS answer can't change in between.
+#[derive(Debug)]
+struct Guard {
     public_only: bool,
-) -> Result<(String, Vec<u8>), String> {
-    let mut url = url.to_string();
-    let mut hops = 0;
-    let mut response = loop {
-        let origin = origin_of(&url).ok_or("Not a web address.")?;
-        if public_only && !is_public(&origin) {
-            return Err("Skipped an address on this computer or the local network.".into());
+    inner: DefaultResolver,
+}
+
+impl Resolver for Guard {
+    fn resolve(
+        &self,
+        uri: &Uri,
+        config: &Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let addrs = self.inner.resolve(uri, config, timeout)?;
+        if self.public_only && addrs.iter().any(|a| is_local(a.ip())) {
+            return Err(ureq::Error::Io(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "skipped an address on this computer or the local network",
+            )));
         }
-        let response = agent.get(&url).call().map_err(|e| e.to_string())?;
-        if !response.status().is_redirection() {
-            break response;
-        }
-        hops += 1;
-        let location = response
-            .headers()
-            .get("location")
-            .and_then(|v| v.to_str().ok());
-        match location {
-            Some(next) if hops <= MAX_REDIRECTS => url = resolve(&origin, &url, next),
-            _ => return Err("Too many redirects.".into()),
-        }
-    };
+        Ok(addrs)
+    }
+}
+
+fn fetch(agent: &ureq::Agent, url: &str, limit: u64) -> Result<(String, Vec<u8>), String> {
+    let mut response = agent.get(url).call().map_err(|e| e.to_string())?;
     let kind = response
         .headers()
         .get("content-type")
@@ -126,36 +133,20 @@ fn fetch(
     Ok((kind, body))
 }
 
-/// True if every address the origin's host resolves to is on the public internet.
-// shortcut: checked before connecting, so a DNS answer that changes in between (rebinding) slips
-// through; pin the checked address in a custom ureq resolver if that ever matters.
-fn is_public(origin: &str) -> bool {
-    let Some((scheme, host_port)) = origin.split_once("://") else {
-        return false;
-    };
-    let host_port = host_port.rsplit_once('@').map_or(host_port, |(_, h)| h); // no user:pass@ tricks
-    let default_port = if scheme == "https" { 443 } else { 80 };
-    let port = |p: Option<&str>| {
-        p.and_then(|p| p.parse::<u16>().ok())
-            .unwrap_or(default_port)
-    };
-    let target = if let Some(rest) = host_port.strip_prefix('[') {
-        // [IPv6]:port
-        let Some((host, after)) = rest.split_once(']') else {
-            return false;
-        };
-        (host.to_string(), port(after.strip_prefix(':')))
-    } else {
-        match host_port.rsplit_once(':') {
-            Some((host, p)) => (host.to_string(), port(Some(p))),
-            None => (host_port.to_string(), default_port),
-        }
-    };
-    let Ok(addrs) = target.to_socket_addrs() else {
-        return false;
-    };
-    let ips: Vec<IpAddr> = addrs.map(|a| a.ip()).collect();
-    !ips.is_empty() && ips.iter().all(|ip| !is_local(*ip))
+/// Whether the address the user typed is itself local. Decided from the text alone, never from
+/// DNS, so a public name that resolves to 127.0.0.1 doesn't count as local.
+fn typed_as_local(origin: &str) -> bool {
+    let host_port = origin.split_once("://").map_or(origin, |(_, h)| h);
+    let host_port = host_port.rsplit_once('@').map_or(host_port, |(_, h)| h); // no user@host tricks
+    let host = match host_port.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or(""), // [IPv6]:port
+        None => host_port.split(':').next().unwrap_or(""),
+    }
+    .to_lowercase();
+    host.parse::<IpAddr>().is_ok_and(is_local)
+        || host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
 }
 
 /// Loopback, private, link-local, carrier-grade NAT, multicast, unspecified: anything that isn't
@@ -377,12 +368,43 @@ mod tests {
                 "{public} should be public"
             );
         }
-        assert!(!is_public("http://127.0.0.1"));
-        assert!(!is_public("http://192.168.1.1:8080"));
-        assert!(!is_public("http://localhost"));
-        assert!(!is_public("http://[::1]:3000"));
-        assert!(!is_public("http://evil.com@127.0.0.1"));
-        assert!(is_public("https://1.1.1.1"));
+        for typed in [
+            "http://127.0.0.1",
+            "http://192.168.1.10:8123",
+            "http://localhost:3000",
+            "http://[::1]:3000",
+            "http://nas.local",
+            "http://app.localhost",
+        ] {
+            assert!(typed_as_local(typed), "{typed} was typed as local");
+        }
+        // Decided from the text: a public-looking name counts as public whatever it resolves to.
+        for typed in [
+            "https://github.com",
+            "http://127.0.0.1.nip.io",
+            "http://127.0.0.1@evil.com",
+            "https://1.1.1.1",
+        ] {
+            assert!(!typed_as_local(typed), "{typed} isn't local");
+        }
+    }
+
+    #[test]
+    fn guard_refuses_local_connections_for_public_sites() {
+        // Port 9 has nothing listening: without the guard this fails differently (refused).
+        for url in [
+            "http://127.0.0.1:9/",
+            "http://localhost:9/",
+            "http://[::1]:9/",
+        ] {
+            let err = fetch(&client(true), url, 10).unwrap_err();
+            assert!(err.contains("local network"), "{url}: {err}");
+            let err = fetch(&client(false), url, 10).unwrap_err();
+            assert!(
+                !err.contains("local network"),
+                "{url} typed as local should be tried: {err}"
+            );
+        }
     }
 
     #[test]
