@@ -59,6 +59,7 @@
       <button class="nav" class:active={section === item.page} aria-current={section === item.page ? "page" : undefined} onclick={() => (view = { page: item.page })}>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={item.d} /></svg>
         {item.label}
+        {#if item.page === "settings" && status?.updates.available}<span class="badge">{status.updates.available} ↑</span>{/if}
       </button>
     {/each}
     {#if status && pinned}
@@ -158,6 +159,12 @@
   .nav.active {
     background: #1c2129;
     color: #fff;
+  }
+  .badge {
+    margin-left: auto;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--accent);
   }
   .pinned {
     margin-top: auto;

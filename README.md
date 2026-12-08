@@ -21,7 +21,7 @@ Programmable keys over USB or Wi-Fi, and a live wallpaper with a clock and now p
 - **USB or Wi-Fi.** Plug the phone in and it pairs and connects by itself. Over Wi-Fi, scan a QR code once. It moves between the two on its own, and Wi-Fi traffic is encrypted.
 - **Ambient mode.** When the phone is idle, or the computer is away, it shows your pictures, GIFs and videos with a clock (five styles) and a now-playing card for Spotify or Apple Music, with working controls.
 - **Everything set on the computer.** Keys, the Media library, what each phone shows: all in the desktop app. Several phones can each show something different.
-- **Stays out of the way.** Runs in the menu bar or tray and can start at login.
+- **Stays out of the way.** Runs in the menu bar or tray, can start at login, and updates itself (Settings → Updates).
 - **Safe by design.** A phone can only press Keys you made; it never sends commands of its own ([why](docs/adr/0002-deck-sends-only-key-ids.md)).
 
 ## Install

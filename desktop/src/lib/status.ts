@@ -20,6 +20,14 @@ export type Status = {
       app_version: string | null;
     }
   >;
+  updates: {
+    available: string | null;
+    notes: string | null;
+    checked_at: number | null;
+    error: string | null;
+    busy: string | null;
+    auto: boolean;
+  };
 };
 
 /** A phone's Ambient settings (media.rs `AmbientSettings`). The phone takes only the choices below. */

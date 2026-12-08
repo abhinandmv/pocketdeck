@@ -33,6 +33,14 @@
     }
   }
 
+  const updates = $derived(status.updates);
+  let checkedNow = $state(false);
+
+  async function checkNow() {
+    await invoke("check_for_updates");
+    checkedNow = true;
+  }
+
   async function toggleLogin() {
     loginError = null;
     try {
@@ -105,8 +113,34 @@
 </section>
 
 <section>
-  <h2>About</h2>
-  <p class="muted">PocketDeck {version ?? "…"}</p>
+  <h2>Updates</h2>
+  <p>
+    PocketDeck {version ?? "…"}
+    {#if updates.available}<span class="new">{updates.available} ↑</span>{/if}
+  </p>
+  {#if updates.error}<p class="error">{updates.error}</p>{/if}
+  {#if updates.busy}
+    <p class="muted">{updates.busy}</p>
+  {:else if updates.available}
+    {#if updates.notes}<div class="notes">{updates.notes}</div>{/if}
+    <div class="row">
+      <button class="primary" onclick={() => invoke("install_update").catch(() => {})}>Update now</button>
+      <span class="muted small">PocketDeck restarts; your phones reconnect by themselves.</span>
+    </div>
+  {:else}
+    <div class="row">
+      <button onclick={checkNow}>Check for updates</button>
+      {#if checkedNow && !updates.error}<span class="muted small">You're up to date.</span>{/if}
+    </div>
+  {/if}
+  <label>
+    <input type="checkbox" checked={updates.auto} onchange={() => invoke("set_auto_update", { on: !updates.auto })} />
+    Update automatically
+  </label>
+  <p class="muted small">
+    {updates.auto ? "New versions install by themselves." : "New versions show here; nothing installs until you click Update now."}
+    {#if updates.checked_at}Last checked {new Date(updates.checked_at * 1000).toLocaleString()}.{/if}
+  </p>
 </section>
 
 <section>
@@ -139,6 +173,32 @@
     display: inline-block;
     padding: 0.5rem;
     margin: 0.75rem 0 0.5rem;
+  }
+  .new {
+    margin-left: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: rgba(61, 220, 132, 0.15);
+    color: var(--accent);
+  }
+  .notes {
+    white-space: pre-wrap;
+    max-height: 180px;
+    overflow-y: auto;
+    padding: 10px 12px;
+    margin-bottom: 12px;
+    border-radius: 10px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    font-size: 13px;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 12px;
   }
   .problems-box summary {
     display: flex;

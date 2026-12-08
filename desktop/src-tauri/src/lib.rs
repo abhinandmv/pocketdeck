@@ -9,6 +9,7 @@ mod media;
 mod music;
 mod pages;
 mod system;
+mod updates;
 mod wifi;
 
 use std::{
@@ -40,6 +41,7 @@ pub struct Status {
     errors: Vec<ActionError>,
     /// Per connected Deck: its Media library and Ambient selection, as it last reported them.
     ambient: std::collections::BTreeMap<String, media::DeckAmbient>,
+    updates: updates::Updates,
 }
 
 impl Status {
@@ -271,6 +273,7 @@ pub fn run() {
         .plugin(background::autostart_plugin())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Mutex::new(Status::default()))
         .manage(Mutex::new(None::<wifi::Running>))
         .manage(broadcast::channel::<()>(4).0)
@@ -280,6 +283,7 @@ pub fn run() {
         .manage(media::Cancels::default())
         .manage(watch::channel(music::Playing::default()).0)
         .manage(media::Retries::default())
+        .manage(updates::Found::default())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let agent = Arc::new(Agent::load(dir.clone()));
@@ -292,10 +296,15 @@ pub fn run() {
             app.manage(agent.clone());
             let handle = app.handle().clone();
             background::setup(&handle, &app.path().app_data_dir()?)?;
-            update(&handle, |s| s.paired = agent.paired());
+            let auto = updates::auto_on(&handle);
+            update(&handle, |s| {
+                s.paired = agent.paired();
+                s.updates.auto = auto;
+            });
             tauri::async_runtime::spawn(deck::serve_usb(handle.clone()));
             tauri::async_runtime::spawn(watch_muted(handle.clone()));
             tauri::async_runtime::spawn(music::watch(handle.clone()));
+            tauri::async_runtime::spawn(updates::watch(handle.clone()));
             tauri::async_runtime::spawn(adb::watch(handle.clone(), agent.clone()));
             if agent.wifi_enabled() {
                 tauri::async_runtime::spawn(async move {
@@ -323,7 +332,10 @@ pub fn run() {
             background::start_at_login,
             background::set_start_at_login,
             background::menu_bar_icon,
-            background::set_menu_bar_icon
+            background::set_menu_bar_icon,
+            updates::check_for_updates,
+            updates::install_update,
+            updates::set_auto_update
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

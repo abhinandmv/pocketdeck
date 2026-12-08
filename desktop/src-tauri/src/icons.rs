@@ -85,7 +85,7 @@ pub fn image_data_url(url: &str) -> Result<String, String> {
     Ok(format!("data:{kind};base64,{}", base64(&bytes)))
 }
 
-fn client(public_only: bool) -> ureq::Agent {
+pub(crate) fn client(public_only: bool) -> ureq::Agent {
     // The same crypto as the Wi-Fi listener, so there's one TLS stack to build (no C toolchain).
     #[allow(deprecated)]
     let tls = ureq::tls::TlsConfig::builder()
