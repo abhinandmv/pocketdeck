@@ -17,6 +17,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     lint {
@@ -31,7 +32,9 @@ android {
 }
 
 dependencies {
+    // Pinned below the newest releases: those need compileSdk 37.1, and only android-37.0 is installed here.
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.12.4")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
 }

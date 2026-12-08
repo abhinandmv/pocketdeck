@@ -2,7 +2,7 @@
 
 Turn an old Android phone into a Stream Deck–style panel of programmable keys for your computer, over USB or Wi-Fi. When you don't need the keys, the phone can show an ambient display (video loops, GIFs or images) instead.
 
-> **Status: early skeleton.** Both apps build and launch, but none of the features below exist yet. This README tracks the plan; the [protocol](docs/protocol.md) is a draft.
+> **Status: early.** Working so far: the USB Link. With the desktop app running, plugging in a phone (USB debugging on) opens the Deck app, which connects and reconnects by itself. Keys, Actions, Wi-Fi and Ambient mode don't exist yet. The [protocol](docs/protocol.md) is a draft.
 
 ## How it works
 
@@ -61,6 +61,14 @@ echo "sdk.dir=$HOME/Library/Android/sdk" > local.properties   # macOS default SD
 
 If Gradle complains about the Java version, point `JAVA_HOME` at a JDK 17–21, for example Android Studio's:
 `export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"`.
+
+### Trying the USB Link
+
+1. Install the Deck app on the phone (above) and leave the phone plugged in.
+2. Start the desktop app (`npm run tauri dev`).
+3. Within a couple of seconds the desktop app runs `adb reverse`, opens the Deck app on the phone, and both show it as connected over USB.
+
+The desktop app looks for `adb` in `ANDROID_HOME`, `ANDROID_SDK_ROOT`, the default Android Studio SDK folder, then `PATH`.
 
 `adb` lives in the SDK's `platform-tools/` folder (`~/Library/Android/sdk/platform-tools/adb` on macOS). Add it to your `PATH` to run commands like `adb devices`.
 
