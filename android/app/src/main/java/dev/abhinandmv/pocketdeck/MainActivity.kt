@@ -181,8 +181,10 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
     }
 
     override fun status(text: String, connected: Link?) {
+        val justConnected = connected != null && this.connected.value == null
         status.value = text
         this.connected.value = connected
+        if (justConnected) reportLibrary()
         if (connected != null) awaySince.longValue = 0L
         else if (awaySince.longValue == 0L) awaySince.longValue = SystemClock.elapsedRealtime()
     }
@@ -195,15 +197,26 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
     }
 
     /** Media sent from the PC goes into the library and becomes the Ambient selection. */
+    /** Media sent from the PC goes into the library; the PC sets what's shown separately. */
     override fun mediaReceived(files: List<MediaReceiver.Received>) {
-        val names = files.map { library.addVerified(it.file, it.expected.sha256, it.expected.ext).name }
-        library.select(names)
+        files.forEach { library.addVerified(it.file, it.expected.sha256, it.expected.ext) }
         main.post { refreshLibrary() }
+    }
+
+    /** The PC chose what Ambient shows. Names the phone doesn't have are ignored; nothing is deleted. */
+    override fun select(names: List<String>) {
+        library.select(names)
+        refreshLibrary()
     }
 
     private fun refreshLibrary() {
         libraryItems.value = library.items()
         selected.value = library.selected()
+        reportLibrary()
+    }
+
+    private fun reportLibrary() {
+        link.reportLibrary(libraryItems.value.map { it.name }, selected.value.map { it.name })
     }
 
     /** The file extension for a picked item's type, or null if it isn't a picture or video. */

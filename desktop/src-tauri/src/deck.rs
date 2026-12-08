@@ -154,6 +154,9 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(stream: S, link: Link, app: A
                 } else if let Ok(msg) = serde_json::from_str::<Value>(text) {
                     if msg["type"] == "mediaDone" {
                         media::done(&app, &msg);
+                    } else if msg["type"] == "library" {
+                        let report = media::parse_report(&msg);
+                        crate::update(&app, |s| s.set_ambient(&deck_id, Some(report)));
                     }
                 }
             }
@@ -199,6 +202,10 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(stream: S, link: Link, app: A
     crate::update(&app, |s| {
         if let Some(i) = s.connected.iter().position(|c| *c == conn) {
             s.connected.remove(i);
+        }
+        // Its report goes stale once the Deck is gone, unless it's still here on the other Link.
+        if !s.connected.iter().any(|c| c.deck == deck_id) {
+            s.set_ambient(&deck_id, None);
         }
     });
 }

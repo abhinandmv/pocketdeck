@@ -63,6 +63,13 @@ class MediaLibraryTest {
     }
 
     @Test
+    fun listsInTheOrderThingsWereAdded() {
+        // Added within the same instant: the order must still be the adding order, not the hash order.
+        val names = (1..12).map { add("item $it").name }
+        assertEquals(names, lib.items().map { it.name })
+    }
+
+    @Test
     fun refusesWhatItCantShowOrHasNoRoomFor() {
         try {
             add("x", "exe")

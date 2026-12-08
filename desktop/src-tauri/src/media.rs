@@ -22,7 +22,7 @@ use tokio::{
 };
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::agent::random_hex;
+use crate::{agent::random_hex, library};
 
 /// The same cap the phone applies to media picked on the phone.
 pub const MAX_FILE_BYTES: u64 = 500 * 1024 * 1024;
@@ -109,8 +109,8 @@ fn describe(path: &Path) -> Result<MediaFile, String> {
     })
 }
 
-/// Sends `paths` as the Ambient media of Deck `deck_id`, replacing what it has. Resolves once the
-/// phone has checked and swapped them in.
+/// Sends `paths` into Deck `deck_id`'s Media library. Resolves once the phone has checked and
+/// kept them (it doesn't change what Ambient shows: see [set_ambient]).
 pub async fn send(app: &AppHandle, deck_id: &str, paths: Vec<PathBuf>) -> Result<usize, String> {
     let files = tauri::async_runtime::spawn_blocking(move || plan(&paths))
         .await
@@ -159,6 +159,81 @@ pub async fn send(app: &AppHandle, deck_id: &str, paths: Vec<PathBuf>) -> Result
     .await;
     app.state::<Pending>().lock().unwrap().remove(&transfer);
     result.map(|()| files.len())
+}
+
+/// What a Deck last reported about its Media library: the item names it has (`<sha256>.<ext>`)
+/// and its Ambient selection. The Deck owns both; the Agent only shows and changes them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct DeckAmbient {
+    pub have: Vec<String>,
+    pub selected: Vec<String>,
+}
+
+/// Reads a Deck's `library {items, selected}` report. Anything that isn't a library name is dropped.
+// shortcut: the report has to fit the 64 KiB Deck message limit (about 800 items); page it if
+// libraries ever get that big.
+pub fn parse_report(msg: &serde_json::Value) -> DeckAmbient {
+    let names = |key: &str| -> Vec<String> {
+        msg[key]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str())
+                    .filter(|n| library::is_library_name(n))
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    DeckAmbient {
+        have: names("items"),
+        selected: names("selected"),
+    }
+}
+
+/// The PC library files to send so the Deck has everything in `wanted`. Wanted items the Deck
+/// already has go nowhere; ones neither side has are skipped.
+pub fn missing(library: &[library::Item], have: &[String], wanted: &[String]) -> Vec<PathBuf> {
+    wanted
+        .iter()
+        .filter(|w| !have.contains(w))
+        .filter_map(|w| {
+            library
+                .iter()
+                .find(|i| &i.name == w)
+                .map(|i| i.path.clone())
+        })
+        .collect()
+}
+
+/// Makes `wanted` the Deck's Ambient selection: sends the files it lacks from the PC library
+/// (added to its library only), then tells it what to show. Returns how many files were sent.
+pub async fn set_ambient(
+    app: &AppHandle,
+    deck_id: &str,
+    wanted: Vec<String>,
+) -> Result<usize, String> {
+    let wanted: Vec<String> = wanted
+        .into_iter()
+        .filter(|n| library::is_library_name(n))
+        .collect();
+    let have = crate::deck_ambient(app, deck_id)
+        .ok_or("That phone hasn't reported its library yet.")?
+        .have;
+    let items = app.state::<std::sync::Arc<library::Library>>().items();
+    let to_send = missing(&items, &have, &wanted);
+    let sent = if to_send.is_empty() {
+        0
+    } else {
+        send(app, deck_id, to_send).await?
+    };
+    let link = app.state::<Links>().lock().unwrap().get(deck_id).cloned();
+    let link = link.ok_or("That phone isn't connected.")?;
+    let select = json!({ "type": "select", "names": wanted });
+    link.send(Message::text(select.to_string()))
+        .await
+        .map_err(|_| "The phone disconnected.".to_string())?;
+    Ok(sent)
 }
 
 /// Handles a Deck's `mediaDone {transfer, ok, error?}`; anything else is ignored.
@@ -212,6 +287,48 @@ mod tests {
         assert!(
             json.get("path").is_none(),
             "paths on this computer never go to the phone"
+        );
+    }
+
+    #[test]
+    fn sends_only_what_the_phone_lacks() {
+        let sha = |c: char| c.to_string().repeat(64);
+        let item = |c: char, ext: &str| library::Item {
+            name: format!("{}.{ext}", sha(c)),
+            path: PathBuf::from(format!("/lib/{c}.{ext}")),
+            size: 1,
+            video: false,
+        };
+        let library = vec![item('a', "png"), item('b', "mp4"), item('c', "gif")];
+        let have = vec![library[0].name.clone(), format!("{}.jpg", sha('d'))]; // d: phone-only
+        let wanted = vec![
+            library[0].name.clone(),
+            library[1].name.clone(),
+            have[1].clone(),
+            format!("{}.png", sha('e')),
+        ];
+        // a: phone has it; b: send; d: phone-only, nothing to send; e: neither side has it.
+        assert_eq!(
+            missing(&library, &have, &wanted),
+            vec![PathBuf::from("/lib/b.mp4")]
+        );
+        assert!(missing(&library, &have, &[]).is_empty());
+    }
+
+    #[test]
+    fn reads_only_library_names_from_reports() {
+        let good = format!("{}.png", "a".repeat(64));
+        let report = json!({
+            "type": "library",
+            "items": [good, "../../etc/passwd", 5, "notes.txt"],
+            "selected": [good, "x.png"],
+        });
+        let r = parse_report(&report);
+        assert_eq!(r.have, vec![good.clone()]);
+        assert_eq!(r.selected, vec![good]);
+        assert_eq!(
+            parse_report(&json!({ "type": "library" })),
+            DeckAmbient::default()
         );
     }
 

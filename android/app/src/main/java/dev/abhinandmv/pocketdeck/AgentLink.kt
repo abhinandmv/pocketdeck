@@ -35,8 +35,11 @@ class AgentLink(
         fun result(keyId: String, ok: Boolean)
         fun muted(muted: Muted)
 
-        /** Media from the Agent arrived intact: add it to the library as the selection. Off the main thread. */
+        /** Media from the Agent arrived intact: add it to the library. Off the main thread. */
         fun mediaReceived(files: List<MediaReceiver.Received>)
+
+        /** The Agent set the Ambient selection (library item names). */
+        fun select(names: List<String>)
     }
 
     // Pings make a pulled cable or a lost Wi-Fi show up as a failure within seconds.
@@ -74,6 +77,20 @@ class AgentLink(
     }
 
     /** Asks the Agent to run a Key's Action. False if there's no connection to send it on. */
+    /**
+     * Tells the Agent what's in the library and what Ambient shows (item names only). Sent on
+     * connecting and after every change; dropped while not connected (the next connect resends).
+     */
+    fun reportLibrary(items: List<String>, selected: List<String>) {
+        val open = socket.takeIf { connectedOn != null } ?: return
+        open.send(
+            JSONObject().put("type", "library")
+                .put("items", org.json.JSONArray(items.take(MAX_REPORTED)))
+                .put("selected", org.json.JSONArray(selected.take(MAX_REPORTED)))
+                .toString(),
+        )
+    }
+
     fun press(keyId: String): Boolean {
         val open = socket.takeIf { connectedOn != null } ?: return false
         return open.send(JSONObject().put("type", "press").put("keyId", keyId).toString())
@@ -134,6 +151,7 @@ class AgentLink(
                 events.status(if (link == Link.USB) "Connected over USB" else "Connected over Wi-Fi", link)
             }
             "result" -> events.result(msg.optString("keyId"), msg.optBoolean("ok"))
+            "select" -> msg.optJSONArray("names")?.let { a -> events.select((0 until a.length()).map { a.optString(it) }) }
             "state" -> msg.optJSONObject("muted")?.let { events.muted(Muted(it.optBoolean("mic"), it.optBoolean("speaker"))) }
         }
     }
@@ -205,6 +223,9 @@ class AgentLink(
     }
 
     companion object {
+        /** Keeps the report inside the Agent's 64 KiB message limit (names are ~70 bytes). */
+        const val MAX_REPORTED = 800
+
         /**
          * Trusts exactly one certificate: the Agent's, whose SHA-256 came from the pairing QR or
          * a USB pairing. Anything else, including a missing certificate, fails the connection.

@@ -125,7 +125,11 @@ class MediaLibrary(
     private fun keep(source: File, sha256: String, ext: String): Item {
         val target = File(dir, "$sha256.$ext")
         if (!target.exists()) {
+            val newest = items().maxOfOrNull { it.file.lastModified() } ?: 0L
             if (!source.renameTo(target)) source.copyTo(target)
+            // The library lists by modification time: keep the order things were added even when
+            // several arrive within the same second (some filesystems only keep whole seconds).
+            target.setLastModified(maxOf(System.currentTimeMillis(), newest + 1_000))
         }
         return Item(target)
     }

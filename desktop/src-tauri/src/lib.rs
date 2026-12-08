@@ -36,6 +36,27 @@ pub struct Status {
     server_error: Option<String>,
     /// Recent failed Actions, newest last.
     errors: Vec<ActionError>,
+    /// Per connected Deck: its Media library and Ambient selection, as it last reported them.
+    ambient: std::collections::BTreeMap<String, media::DeckAmbient>,
+}
+
+impl Status {
+    pub fn set_ambient(&mut self, deck: &str, report: Option<media::DeckAmbient>) {
+        match report {
+            Some(r) => self.ambient.insert(deck.to_string(), r),
+            None => self.ambient.remove(deck),
+        };
+    }
+}
+
+/// What Deck `deck_id` last reported about its library and selection, if it's connected.
+pub fn deck_ambient(app: &AppHandle, deck_id: &str) -> Option<media::DeckAmbient> {
+    app.state::<Mutex<Status>>()
+        .lock()
+        .unwrap()
+        .ambient
+        .get(deck_id)
+        .cloned()
 }
 
 #[derive(Clone, PartialEq, Serialize)]
@@ -192,10 +213,11 @@ fn library_delete(
     library.delete(&name)
 }
 
-/// Sends pictures and videos to one phone as its Ambient media (replacing what it has).
+/// Sets what a phone's Ambient shows, from items in the PC library and/or the phone's own,
+/// sending only the files it lacks. Returns how many were sent.
 #[tauri::command]
-async fn send_media(app: AppHandle, deck_id: String, paths: Vec<String>) -> Result<usize, String> {
-    media::send(&app, &deck_id, paths.into_iter().map(Into::into).collect()).await
+async fn set_ambient(app: AppHandle, deck_id: String, names: Vec<String>) -> Result<usize, String> {
+    media::set_ambient(&app, &deck_id, names).await
 }
 
 #[tauri::command]
@@ -251,7 +273,7 @@ pub fn run() {
             save_pages,
             app_icon,
             site_icon,
-            send_media,
+            set_ambient,
             library_items,
             library_add,
             library_delete

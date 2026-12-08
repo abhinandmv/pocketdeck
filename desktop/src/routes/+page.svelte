@@ -3,7 +3,7 @@
   import { listen } from "@tauri-apps/api/event";
   import PagesEditor from "$lib/PagesEditor.svelte";
   import MediaLibrary from "$lib/MediaLibrary.svelte";
-  import { open } from "@tauri-apps/plugin-dialog";
+  import AmbientPicker from "$lib/AmbientPicker.svelte";
 
   type Link = "usb" | "wifi";
   type Status = {
@@ -15,6 +15,7 @@
     adb_error: string | null;
     server_error: string | null;
     errors: { at: number; key: string; error: string }[];
+    ambient: Record<string, { have: string[]; selected: string[] }>;
   };
 
   let status = $state<Status | null>(null);
@@ -36,25 +37,8 @@
     return links.includes("usb") ? "usb" : links[0];
   }
 
-  /** Per phone: what's happening with its Ambient media, shown on its row. */
-  let mediaNote = $state<Record<string, { text: string; error?: boolean }>>({});
-
-  async function sendMedia(deckId: string) {
-    const picked = await open({
-      multiple: true,
-      directory: false,
-      filters: [{ name: "Pictures and videos", extensions: ["jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp", "mp4", "webm", "mkv", "3gp", "mov", "m4v"] }],
-    });
-    const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
-    if (!paths.length) return;
-    mediaNote[deckId] = { text: `Sending ${paths.length}…` };
-    try {
-      const sent = await invoke<number>("send_media", { deckId, paths });
-      mediaNote[deckId] = { text: `Sent ${sent}: now the phone's Ambient media` };
-    } catch (e) {
-      mediaNote[deckId] = { text: String(e), error: true };
-    }
-  }
+  /** Which phone's Ambient panel is open. */
+  let ambientOpen = $state<string | null>(null);
 
   async function toggleWifi() {
     qr = null;
@@ -92,12 +76,12 @@
             <span class="name">{deck.name}</span>
             <span class="muted">{link === "usb" ? "Connected over USB" : link === "wifi" ? "Connected over Wi-Fi" : "Not connected"}</span>
             {#if link}
-              <button onclick={() => sendMedia(deck.id)} disabled={mediaNote[deck.id]?.text.startsWith("Sending")}>Send Ambient media…</button>
+              <button onclick={() => (ambientOpen = ambientOpen === deck.id ? null : deck.id)} aria-expanded={ambientOpen === deck.id}>Ambient…</button>
             {/if}
             <button onclick={() => invoke("forget", { deckId: deck.id })}>Forget</button>
           </li>
-          {#if mediaNote[deck.id]}
-            <li class="note" class:error={mediaNote[deck.id].error}>{mediaNote[deck.id].text}</li>
+          {#if link && ambientOpen === deck.id}
+            <li class="panel"><AmbientPicker deckId={deck.id} report={status.ambient[deck.id]} /></li>
           {/if}
         {/each}
       </ul>
@@ -172,10 +156,8 @@
   li button:first-of-type {
     margin-left: auto;
   }
-  li.note {
-    padding: 0 0 0.4rem 1.2rem;
-    font-size: 0.85rem;
-    color: #9a9a9a;
+  li.panel {
+    display: block;
   }
   .dot {
     width: 0.6rem;

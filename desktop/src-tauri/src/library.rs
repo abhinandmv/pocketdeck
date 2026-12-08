@@ -7,6 +7,7 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::Mutex,
+    time::{Duration, SystemTime},
 };
 
 use serde::Serialize;
@@ -129,15 +130,33 @@ impl Library {
                 if target.exists() {
                     Ok(false)
                 } else {
-                    fs::rename(&temp, &target)
-                        .map(|()| true)
-                        .map_err(|e| e.to_string())
+                    let newest = self.newest_modified();
+                    fs::rename(&temp, &target).map_err(|e| e.to_string())?;
+                    // Listed by modification time: keep the order things were added even when
+                    // several land within the same second.
+                    let stamp = SystemTime::now().max(newest + Duration::from_secs(1));
+                    let _ = File::options()
+                        .write(true)
+                        .open(&target)
+                        .and_then(|f| f.set_modified(stamp));
+                    Ok(true)
                 }
             }
             Err(e) => Err(format!("Couldn't copy \"{name}\": {e}")),
         };
         let _ = fs::remove_file(&temp);
         result
+    }
+
+    fn newest_modified(&self) -> SystemTime {
+        fs::read_dir(&self.dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|f| f.file_name().to_str().is_some_and(is_library_name))
+            .filter_map(|f| f.metadata().and_then(|m| m.modified()).ok())
+            .max()
+            .unwrap_or(SystemTime::UNIX_EPOCH)
     }
 
     pub fn delete(&self, name: &str) -> Result<(), String> {
@@ -150,7 +169,7 @@ impl Library {
 }
 
 /// `<64 hex>.<supported ext>`: anything else in the folder (or asked for) is ignored.
-fn is_library_name(name: &str) -> bool {
+pub fn is_library_name(name: &str) -> bool {
     let Some((sha, ext)) = name.split_once('.') else {
         return false;
     };
@@ -210,6 +229,23 @@ mod tests {
                 .flatten()
                 .all(|f| !f.file_name().to_string_lossy().ends_with(".tmp"))
         );
+    }
+
+    #[test]
+    fn lists_in_the_order_things_were_added() {
+        let src = temp_dir();
+        let lib = Library::new(temp_dir());
+        let paths: Vec<PathBuf> = (0..12)
+            .map(|i| file(&src, &format!("{i}.png"), format!("item {i:02}").as_bytes()))
+            .collect();
+        lib.add(&paths);
+        let names: Vec<String> = lib
+            .items()
+            .iter()
+            .map(|i| fs::read_to_string(&i.path).unwrap())
+            .collect();
+        let expected: Vec<String> = (0..12).map(|i| format!("item {i:02}")).collect();
+        assert_eq!(names, expected);
     }
 
     #[test]
