@@ -1,25 +1,65 @@
+<div align="center">
+
+<img src="desktop/src-tauri/icons/128x128@2x.png" width="112" alt="PocketDeck icon">
+
 # PocketDeck
 
-Turn an old Android phone into a Stream Deck–style panel of programmable keys for your computer, over USB or Wi-Fi. When you don't need the keys, the phone can show an ambient display (video loops, GIFs or images) instead.
+**Turn an old Android phone into a Stream Deck for your computer.**
 
-> **Status: early.** Working so far: connecting and pairing. Over USB, plugging in a phone opens the Deck app, which pairs and connects by itself; over Wi-Fi, scan a QR code once. The phone switches between USB and Wi-Fi on its own. Pages of Keys work too: set them up in the desktop app and press them on the phone. Keys can open websites and apps, run shell commands, press hotkeys (including media keys), switch Pages, and mute the mic or sound with a Key that shows the live state. Icons can be an emoji, your own image, or the app's or website's own icon. Common Keys (mute, media controls, macOS shortcuts) can be added ready-made, and app Keys can point at the exact app file. Ambient mode turns the phone into a live wallpaper (your pictures, GIFs and videos, plus a clock) when idle, when the computer is away, or all the time. Choose what each phone shows in the desktop app's Media library (it keeps copies, so moving the originals doesn't matter); the phone keeps showing its last choice while the computer is away. Everything about how each phone looks (Keys or Ambient, the clock, now playing) is set in the desktop app too; the phone's ⚙ only shows its settings and pairs over Wi-Fi. The [protocol](docs/protocol.md) is a draft.
+Programmable keys over USB or Wi-Fi, and a live wallpaper with a clock and now playing when you're not using them.
+
+[Download](https://github.com/abhinandmv/pocketdeck/releases/latest) · [How it works](#how-it-works) · [Build from source](#build-from-source)
+
+<img src="docs/screenshots/phone-keys.png" width="640" alt="The phone showing a page of Keys: GitHub, Mic, Sound, Spotify, Discord, Brave Browser and media controls">
+
+</div>
+
+## Features
+
+- **Keys that do things.** Open websites and apps, run shell commands, press hotkeys and media keys, switch Pages. Mic and sound Keys show whether they're muted, and the Play/Pause Key shows what's playing.
+- **Icons without effort.** An emoji, your own picture, or the app's or website's own icon, fetched for you. Ready-made Keys for mute, media controls and common shortcuts.
+- **USB or Wi-Fi.** Plug the phone in and it pairs and connects by itself. Over Wi-Fi, scan a QR code once. It moves between the two on its own, and Wi-Fi traffic is encrypted.
+- **Ambient mode.** When the phone is idle, or the computer is away, it shows your pictures, GIFs and videos with a clock (five styles) and a now-playing card for Spotify or Apple Music, with working controls.
+- **Everything set on the computer.** Keys, the Media library, what each phone shows: all in the desktop app. Several phones can each show something different.
+- **Stays out of the way.** Runs in the menu bar or tray and can start at login.
+- **Safe by design.** A phone can only press Keys you made; it never sends commands of its own ([why](docs/adr/0002-deck-sends-only-key-ids.md)).
+
+## Install
+
+Download the latest version from the [Releases page](https://github.com/abhinandmv/pocketdeck/releases/latest).
+
+| | File | |
+|---|---|---|
+| **macOS** (Apple silicon / Intel) | `PocketDeck_…_aarch64.dmg` / `…_x64.dmg` | Open the disk image and drag PocketDeck to Applications |
+| **Windows** | `PocketDeck_…_x64-setup.exe` | Run the installer |
+| **Linux** | `.AppImage`, `.deb` or `.rpm` | Install it the way your distribution does |
+| **Android** 7+ | `PocketDeck-….apk` | Open it on the phone and allow installing from your browser or file manager |
+
+`SHA256SUMS.txt` on the same page lets you check the downloads.
+
+PocketDeck isn't signed with a paid Apple or Microsoft certificate, so the first launch needs one extra click:
+
+- **macOS:** if it says PocketDeck can't be opened, go to **System Settings → Privacy & Security** and click **Open Anyway**.
+- **Windows:** if SmartScreen appears, click **More info → Run anyway**.
+
+### Get started
+
+1. On the phone, turn on **Developer options → USB debugging** ([how](https://developer.android.com/studio/debug/dev-options)).
+2. Open PocketDeck on the computer and plug the phone in. It opens PocketDeck on the phone, pairs and connects within a few seconds.
+3. Set up your Keys on the **Keys** page. Changes show up on the phone straight away.
+
+To use it without the cable, turn on **Let phones connect over Wi-Fi** in **Settings**. A phone paired over USB then carries on over Wi-Fi when you unplug it. To pair a phone that has never been plugged in, click **Pair a phone over Wi-Fi** and scan the QR code from the phone.
+
+On macOS, PocketDeck asks for two permissions the first time it needs them: **Accessibility**, to press hotkeys and media keys, and **Automation**, to see what Spotify or Music is playing.
 
 ## How it works
 
-- **Agent**: a desktop app (Rust + [Tauri](https://tauri.app), Svelte UI) that lives in the tray. You set up Pages and Keys in its window, and it runs a Key's Action when the phone asks.
-- **Deck**: an Android app (Kotlin + Jetpack Compose, Android 7+) that shows the Keys full-screen and sends key presses to the Agent.
+PocketDeck is two apps:
 
-Planned for v1:
+- **Agent**: the desktop app ([Tauri](https://tauri.app): Rust, with a Svelte window). It lives in the menu bar, holds your Pages, Keys and Media library, and runs a Key's Action when a phone asks.
+- **Deck**: the Android app (Kotlin and Jetpack Compose). It shows the Keys full-screen, sends key presses, and shows Ambient mode.
 
-- Actions: send a hotkey, launch an app, open a URL, run a shell command
-- Pages of Keys (3×5 by default), each Key with a label, emoji or image and colour; swipe between Pages
-- USB through `adb reverse`, Wi-Fi through QR-code pairing; reconnects automatically when the PC boots
-- Display modes: Deck only, Ambient only or Auto (switches to Ambient when idle or when the PC is away)
-- A Deck can only press Keys you created; it never sends commands ([why](docs/adr/0002-deck-sends-only-key-ids.md))
-
-Words like Deck, Agent, Page, Key and Link have exact meanings, listed in [CONTEXT.md](CONTEXT.md).
-
-## Repository layout
+Over USB they talk through `adb reverse`. Over Wi-Fi they use TLS, and the phone only trusts the computer it paired with. The messages are described in [docs/protocol.md](docs/protocol.md), and words like Deck, Agent, Page, Key and Link have exact meanings, listed in [CONTEXT.md](CONTEXT.md).
 
 ```
 desktop/   Agent: Tauri app (Rust in src-tauri/, Svelte in src/)
@@ -27,17 +67,17 @@ android/   Deck: Android app (Kotlin, Gradle)
 docs/      protocol.md and architecture decision records (adr/)
 ```
 
-## Running it
+## Build from source
 
 ### What you need
 
 | For | Install |
 |---|---|
-| Desktop app | [Rust](https://rustup.rs) (stable), [Node.js](https://nodejs.org) 20+, and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your OS (on macOS: Xcode Command Line Tools) |
-| Android app | JDK 17–21 (Android Studio's bundled JDK works) and the Android SDK with platform 37 (API 37, from Android Studio → SDK Manager). Installing [Android Studio](https://developer.android.com/studio) gives you both |
-| Phone | Android 7 or newer. For USB: enable **Developer options → USB debugging** |
+| Desktop app | [Rust](https://rustup.rs) (stable), [Node.js](https://nodejs.org) 20+, and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your system (on macOS: Xcode Command Line Tools) |
+| Android app | JDK 17–21 and the Android SDK with platform 37. [Android Studio](https://developer.android.com/studio) gives you both |
+| Phone | Android 7 or newer, with USB debugging on |
 
-### Desktop app (Agent)
+### Desktop app
 
 ```bash
 cd desktop
@@ -45,62 +85,45 @@ npm install
 npm run tauri dev
 ```
 
-The first run compiles all the Rust dependencies and takes a few minutes. To build an installer instead: `npm run tauri build`.
+The first run compiles the Rust dependencies and takes a few minutes. `npm run tauri build` makes an installer instead.
 
-On macOS, PocketDeck needs Accessibility (to press media keys and shortcuts) and Automation (to ask Spotify or Music what's playing). macOS remembers those per *signed* app, and unsigned builds look new every time, so it asks again after each rebuild. To build an app bundle it keeps recognising, sign it with your own certificate (any "Apple Development" one from Xcode works), without putting it in the repo:
+macOS remembers permissions per *signed* app, so an unsigned build asks for them again after every rebuild. To avoid that, sign your test builds with your own certificate (any "Apple Development" one from Xcode), without putting it in the repo:
 
 ```bash
 APPLE_SIGNING_IDENTITY="$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')" npm run tauri build -- --debug --bundles app
 ```
 
-### Android app (Deck)
+### Android app
 
-**Option A: Android Studio.** Open the `android/` folder, wait for Gradle sync, plug in the phone and press Run.
-
-**Option B: command line.** Tell Gradle where the SDK is (once), then build and install:
+Open the `android/` folder in Android Studio and press Run, or from the command line:
 
 ```bash
 cd android
-echo "sdk.dir=$HOME/Library/Android/sdk" > local.properties   # macOS default SDK path
+echo "sdk.dir=$HOME/Library/Android/sdk" > local.properties   # once; macOS default SDK path
 ./gradlew installDebug
 ```
 
-If Gradle complains about the Java version, point `JAVA_HOME` at a JDK 17–21, for example Android Studio's:
-`export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"`.
+If Gradle complains about the Java version, point `JAVA_HOME` at a JDK 17–21, for example Android Studio's: `export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"`.
 
-### Connecting the phone
+A phone with a release build installed has to uninstall it before installing a debug build (and the other way round): Android only updates an app signed with the same key.
 
-**Over USB**
+### Troubleshooting
 
-1. Install the Deck app on the phone (above) and leave the phone plugged in.
-2. Start the desktop app (`npm run tauri dev`).
-3. Within a couple of seconds the desktop app runs `adb reverse`, opens the Deck app on the phone and pairs it, and both show it as connected over USB.
-
-**Hotkeys on macOS** need the Accessibility permission: the first hotkey Key you press opens the prompt (System Settings → Privacy & Security → Accessibility). Until it's allowed, hotkey Keys flash red.
-
-**Over Wi-Fi** (phone and computer on the same network)
-
-1. In the desktop app, tick **Let phones connect over Wi-Fi**. macOS may ask to allow incoming connections: allow them.
-2. Click **Pair a phone over Wi-Fi**, then on the phone tap **Pair over Wi-Fi** and scan the QR code.
-
-A phone paired over USB also learns the Wi-Fi details, so once Wi-Fi is on you can simply unplug it and it carries on over Wi-Fi. Plug it back in and it moves to USB. To cut a phone off, use **Forget** in the desktop app. To move a phone to a different computer, pair it with that computer's QR code: once paired, a phone won't switch computers just by being plugged in.
-
-Wi-Fi traffic is encrypted (TLS), and the phone only trusts the certificate it saw when it paired. Some shared networks (college, office, hotel) block phones from reaching other devices; then only USB works.
-
-The desktop app looks for `adb` in `ANDROID_HOME`, `ANDROID_SDK_ROOT`, the default Android Studio SDK folder, then `PATH`.
-
-`adb` lives in the SDK's `platform-tools/` folder (`~/Library/Android/sdk/platform-tools/adb` on macOS). Add it to your `PATH` to run commands like `adb devices`.
+- **The phone isn't found over USB.** The desktop app looks for `adb` in `ANDROID_HOME`, `ANDROID_SDK_ROOT`, the default Android Studio SDK folder, then `PATH`. Check that `adb devices` lists the phone and that you accepted the "Allow USB debugging" prompt on it.
+- **Hotkey Keys flash red on macOS.** Allow PocketDeck in **System Settings → Privacy & Security → Accessibility**.
+- **Wi-Fi doesn't connect.** The phone and computer must be on the same network. Some shared networks (college, office, hotel) block devices from reaching each other; use USB there.
+- **Something failed.** **Settings → Recent problems** lists what went wrong lately.
 
 ## Contributing
 
 Read [CONTEXT.md](CONTEXT.md) for the vocabulary and [docs/adr/](docs/adr/) for decisions that shouldn't be undone without discussion. Open an issue before large changes.
 
-## Publishing a version
+### Publishing a version
 
 1. Raise the version in `desktop/src-tauri/Cargo.toml` (the only place it's set; the phone app follows it) and commit.
 2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
 
-The [Release workflow](.github/workflows/release.yml) then builds the phone app and the desktop app for macOS (Apple silicon and Intel), Windows and Linux, signs them, and publishes them as a GitHub Release with checksums. It needs these repository secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD`. Keep a backup of the keys: phones can only update to an app signed with the same Android key.
+The [Release workflow](.github/workflows/release.yml) builds the phone app and the desktop app for macOS (Apple silicon and Intel), Windows and Linux, signs them, and publishes them as a GitHub Release with checksums. It needs these repository secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD`. Keep a backup of the keys: installed copies only update to apps signed with the same keys.
 
 ## License
 

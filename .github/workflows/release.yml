@@ -38,8 +38,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --draft --title "PocketDeck $GITHUB_REF_NAME" --generate-notes
-          id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id" | head -1)
+          # Created through the API so the id comes straight back: listing releases to find it can miss a
+          # brand-new draft, and an empty id makes tauri-action skip every desktop upload without failing.
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$GITHUB_REF_NAME" \
+            -f name="PocketDeck $GITHUB_REF_NAME" -F draft=true -F generate_release_notes=true --jq .id)
+          [ -n "$id" ] || { echo "::error::The draft release has no id"; exit 1; }
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
   android:
@@ -163,6 +166,8 @@ jobs:
         run: |
           mkdir assets && cd assets
           gh release download "$GITHUB_REF_NAME"
+          # Installed copies update from latest.json: never publish a Release without it.
+          [ -f latest.json ] || { echo "::error::No latest.json: the desktop apps weren't uploaded"; exit 1; }
           sha256sum * > SHA256SUMS.txt
           gh release upload "$GITHUB_REF_NAME" SHA256SUMS.txt --clobber
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
