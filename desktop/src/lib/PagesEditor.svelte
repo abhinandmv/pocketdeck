@@ -1,6 +1,6 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { ask, open } from "@tauri-apps/plugin-dialog";
   import { MEDIA_KEYS, MODIFIERS, SPECIAL_KEYS, fromKeyboardEvent, toIcon } from "./hotkeys";
   import { PRESET_GROUPS, isMac } from "./presets";
 
@@ -184,8 +184,17 @@
   }
 
   async function deletePage() {
-    if (pages.length < 2 || !confirm(`Delete the Page "${page.name}" and its Keys?`)) return;
-    if (await save(pages.filter((_, i) => i !== current))) {
+    if (pages.length < 2) return;
+    const { id, name } = page;
+    // Not window.confirm(): the dialog plugin makes that async, so it returns before the answer (#2).
+    const yes = await ask(`Delete the Page "${name}" and its Keys? This can't be undone.`, {
+      title: "Delete Page",
+      kind: "warning",
+      okLabel: "Delete",
+      cancelLabel: "Cancel",
+    });
+    if (!yes) return;
+    if (await save(pages.filter((p) => p.id !== id))) {
       current = Math.max(0, current - 1);
       draft = null;
     }
