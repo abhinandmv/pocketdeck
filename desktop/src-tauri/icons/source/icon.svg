@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- PocketDeck app icon, design H "Colour Keys". Source for `npm run tauri icon icons/source/icon.svg`. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#0B0B0F"/>
+  <rect x="290.7" y="290.7" width="206.0" height="206.0" rx="53.4" fill="#F26B5B"/>
+  <rect x="527.3" y="290.7" width="206.0" height="206.0" rx="53.4" fill="#4C8DFF"/>
+  <rect x="290.7" y="527.3" width="206.0" height="206.0" rx="53.4" fill="#9B6BFF"/>
+  <rect x="527.3" y="527.3" width="206.0" height="206.0" rx="53.4" fill="#3DDC84"/>
+  <circle cx="630.3" cy="630.3" r="45.8" fill="#FFFFFF" fill-opacity="0.9"/>
+  <circle cx="630.3" cy="630.3" r="83.9" fill="none" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="15.3"/>
+</svg>
