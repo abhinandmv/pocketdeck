@@ -225,6 +225,16 @@ async fn set_ambient(app: AppHandle, deck_id: String, names: Vec<String>) -> Res
     media::set_ambient(&app, &deck_id, names).await
 }
 
+/// Changes a phone's Ambient settings; the phone keeps only values it offers.
+#[tauri::command]
+async fn set_ambient_settings(
+    app: AppHandle,
+    deck_id: String,
+    settings: media::AmbientSettings,
+) -> Result<(), String> {
+    media::set_settings(&app, &deck_id, settings).await
+}
+
 #[tauri::command]
 fn forget(app: AppHandle, agent: tauri::State<Arc<Agent>>, deck_id: String) {
     agent.forget(&deck_id); // its open connection closes at its next ping
@@ -281,6 +291,7 @@ pub fn run() {
             app_icon,
             site_icon,
             set_ambient,
+            set_ambient_settings,
             library_items,
             library_add,
             library_delete,

@@ -1,6 +1,6 @@
 # Deck ↔ Agent protocol (draft)
 
-Status: **draft.** Both Links, Pairing, `pages`, `press`, `result`, `state` and Ambient media transfer are implemented; Ambient `settings` is planned. Terms are defined in [CONTEXT.md](../CONTEXT.md).
+Status: **draft.** Both Links, Pairing, `pages`, `press`, `result`, `state`, Ambient media transfer and Ambient `settings` are implemented. Terms are defined in [CONTEXT.md](../CONTEXT.md).
 
 ## Link
 
@@ -46,9 +46,9 @@ A Deck keeps its existing token until a new Pairing succeeds, so a bad code can'
 | Agent → Deck | *(binary)* | The files' bytes, in order, in pieces of up to 256 KiB. Each file ends when its announced `size` is reached and must match its `sha256`. |
 | Agent → Deck | `mediaEnd` | `{transfer}`. The Deck adds the files only if every one arrived intact, and refuses the set if it would leave the phone nearly full; otherwise its library and selection stay as they were. A Link that drops mid-transfer changes nothing either. |
 | Deck → Agent | `mediaDone` | `{transfer, ok, error?}`. The Agent shows `error` in its window only. |
-| Deck → Agent | `library` | `{items: [name], selected: [name]}`: the Deck's Media library and Ambient selection, as `<sha256>.<ext>` names. Sent on connecting and after every change (media received, selection set, or unshown media cleaned up). At most 800 names, to stay inside the 64 KiB message limit. |
-| Agent → Deck | `select` | `{names: [name]}`. Sets the Ambient selection. The Agent first sends (with `mediaBegin`…) any of these the Deck's report doesn't list; names the Deck still doesn't have are ignored. About a minute later the Deck deletes media it no longer shows (keeping anything received in the last 2 minutes); the Agent sends it again if it's selected again. |
-| Agent → Deck | `settings` | Display mode (Deck only, Ambient only, Auto) and idle timeout, saved on the Deck. *(planned)* |
+| Deck → Agent | `library` | `{items: [name], selected: [name], settings: {mode, idleMinutes, rotateSeconds, clock}}`: the Deck's Media library, Ambient selection (as `<sha256>.<ext>` names) and Ambient settings (as in `settings`). Sent on connecting and after every change (media received, selection set, unshown media cleaned up, or settings changed on either side). At most 800 names, to stay inside the 64 KiB message limit. |
+| Agent → Deck | `select` | `{names: [name]}`. Sets the Ambient selection. The Agent first sends (with `mediaBegin`…) any of these the Deck's report doesn't list; names the Deck still doesn't have are ignored. About 3 minutes later the Deck deletes media it no longer shows (keeping anything received in the last 2 minutes, which may be for a selection still on its way); the Agent sends it again if it's selected again. |
+| Agent → Deck | `settings` | `{mode, idleMinutes, rotateSeconds, clock}`: Ambient settings. `mode` is `auto`, `keysOnly` or `ambientOnly`; `idleMinutes` one of 1, 2, 5, 10, 30; `rotateSeconds` one of 0 (never), 30, 60, 300, 1800. The Deck takes only values it offers (others keep the current value), saves them and sends a fresh `library` report, so the Agent always shows the Deck's real settings. |
 
 "Go to Page" Keys are handled on the Deck and never sent as `press`.
 

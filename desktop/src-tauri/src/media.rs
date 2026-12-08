@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager};
@@ -161,12 +161,42 @@ pub async fn send(app: &AppHandle, deck_id: &str, paths: Vec<PathBuf>) -> Result
     result.map(|()| files.len())
 }
 
-/// What a Deck last reported about its Media library: the item names it has (`<sha256>.<ext>`)
-/// and its Ambient selection. The Deck owns both; the Agent only shows and changes them.
+/// What a Deck last reported about its Media library: the item names it has (`<sha256>.<ext>`),
+/// its Ambient selection and its Ambient settings. The Deck owns all of it; the Agent only shows
+/// and changes it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct DeckAmbient {
     pub have: Vec<String>,
     pub selected: Vec<String>,
+    /// None from a Deck too old to report them.
+    pub settings: Option<AmbientSettings>,
+}
+
+/// A Deck's Ambient settings, as in its report and the `settings` message. The Deck checks the
+/// values itself (it only takes ones it offers) and reports what it really has.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AmbientSettings {
+    /// "auto", "keysOnly" or "ambientOnly".
+    pub mode: String,
+    pub idle_minutes: u32,
+    pub rotate_seconds: u32,
+    pub clock: bool,
+}
+
+/// Sends a Deck new Ambient settings. Its next report shows what it took.
+pub async fn set_settings(
+    app: &AppHandle,
+    deck_id: &str,
+    settings: AmbientSettings,
+) -> Result<(), String> {
+    let link = app.state::<Links>().lock().unwrap().get(deck_id).cloned();
+    let link = link.ok_or("That phone isn't connected.")?;
+    let mut msg = serde_json::to_value(settings).map_err(|e| e.to_string())?;
+    msg["type"] = json!("settings");
+    link.send(Message::text(msg.to_string()))
+        .await
+        .map_err(|_| "The phone disconnected.".to_string())
 }
 
 /// Reads a Deck's `library {items, selected}` report. Anything that isn't a library name is dropped.
@@ -188,6 +218,7 @@ pub fn parse_report(msg: &serde_json::Value) -> DeckAmbient {
     DeckAmbient {
         have: names("items"),
         selected: names("selected"),
+        settings: serde_json::from_value(msg["settings"].clone()).ok(),
     }
 }
 
@@ -331,6 +362,30 @@ mod tests {
             parse_report(&json!({ "type": "library" })),
             DeckAmbient::default()
         );
+    }
+
+    #[test]
+    fn reads_the_decks_settings_and_drops_malformed_ones() {
+        let report = parse_report(&json!({
+            "type": "library",
+            "settings": { "mode": "ambientOnly", "idleMinutes": 10, "rotateSeconds": 0, "clock": false }
+        }));
+        assert_eq!(
+            report.settings,
+            Some(AmbientSettings {
+                mode: "ambientOnly".into(),
+                idle_minutes: 10,
+                rotate_seconds: 0,
+                clock: false
+            })
+        );
+        let bad = json!({ "settings": { "mode": "auto", "idleMinutes": "five" } });
+        assert_eq!(parse_report(&bad).settings, None);
+        // What goes to the Deck: the same fields, plus the message type.
+        let mut msg = serde_json::to_value(report.settings.unwrap()).unwrap();
+        msg["type"] = json!("settings");
+        assert_eq!(msg["idleMinutes"], 10);
+        assert_eq!(msg["type"], "settings");
     }
 
     #[test]

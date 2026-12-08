@@ -1,7 +1,7 @@
 <script lang="ts">
   import { convertFileSrc, invoke } from "@tauri-apps/api/core";
   import ConfirmButton from "./ConfirmButton.svelte";
-  import { linkOf, linkText, type Status } from "./status";
+  import { IDLE_CHOICES, linkOf, linkText, ROTATE_CHOICES, type AmbientSettings, type Status } from "./status";
 
   type Item = { name: string; path: string; video: boolean; thumb: string | null };
 
@@ -23,6 +23,21 @@
 
   /** What it shows, drawn from the PC library. */
   const fromPc = $derived(library.filter((i) => report?.selected.includes(i.name)));
+
+  let settingsError = $state<string | null>(null);
+
+  /** Sends one change; the phone's next report (and so these controls) shows what it took. */
+  async function change(patch: Partial<AmbientSettings>) {
+    if (!report?.settings) return;
+    settingsError = null;
+    try {
+      await invoke("set_ambient_settings", { deckId, settings: { ...report.settings, ...patch } });
+    } catch (e) {
+      settingsError = String(e);
+    }
+  }
+
+  const rotateText = (s: number) => (s === 0 ? "Never" : s < 60 ? `${s} s` : `${s / 60} min`);
 
   async function forget() {
     await invoke("forget", { deckId });
@@ -64,6 +79,43 @@
     {/if}
   </section>
 
+  {#if link && report?.settings}
+    {@const s = report.settings}
+    <section>
+      <h2>Display</h2>
+      {#if settingsError}<p class="error">{settingsError}</p>{/if}
+      <div class="row" role="radiogroup" aria-label="Show">
+        {#each [["auto", "Auto"], ["keysOnly", "Keys only"], ["ambientOnly", "Ambient only"]] as [value, text]}
+          <button class="choice" class:on={s.mode === value} aria-pressed={s.mode === value} onclick={() => change({ mode: value as AmbientSettings["mode"] })}
+            >{text}</button
+          >
+        {/each}
+      </div>
+      <p class="muted">
+        {s.mode === "auto"
+          ? "Keys while they're used; Ambient after a while untouched or when this computer is away."
+          : s.mode === "keysOnly"
+            ? "Always the Keys."
+            : "Always Ambient, like a live wallpaper."}
+      </p>
+      {#if s.mode === "auto"}
+        <label
+          >Switch to Ambient after
+          <select value={s.idleMinutes} onchange={(e) => change({ idleMinutes: Number(e.currentTarget.value) })}>
+            {#each IDLE_CHOICES as m}<option value={m}>{m} min</option>{/each}
+          </select>
+        </label>
+      {/if}
+      <label
+        >Change picture every
+        <select value={s.rotateSeconds} onchange={(e) => change({ rotateSeconds: Number(e.currentTarget.value) })}>
+          {#each ROTATE_CHOICES as r}<option value={r}>{rotateText(r)}</option>{/each}
+        </select>
+      </label>
+      <label><input type="checkbox" checked={s.clock} onchange={(e) => change({ clock: e.currentTarget.checked })} /> Clock</label>
+    </section>
+  {/if}
+
   <section>
     <h2>Pairing</h2>
     <p class="muted">Forgetting cuts this phone off: it has to be paired again (plug it in, or scan the QR code) to connect.</p>
@@ -82,6 +134,26 @@
   }
   header h1 {
     margin: 0;
+  }
+  .row {
+    display: flex;
+    gap: 0.4rem;
+  }
+  .choice.on {
+    border-color: #3ddc84;
+    background: #1f3a2a;
+  }
+  label {
+    display: block;
+    margin: 0.5rem 0;
+  }
+  select {
+    margin-left: 0.3rem;
+    background: #2a2a2a;
+    color: inherit;
+    border: 1px solid #444;
+    border-radius: 6px;
+    padding: 0.25rem;
   }
   .strip {
     display: flex;

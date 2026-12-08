@@ -146,7 +146,7 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
                 settings,
                 libraryItems.value,
                 selected.value.size,
-                onChange = { ambient.value = it; it.save(this) },
+                onChange = { ambient.value = it; it.save(this); reportLibrary() },
                 onPair = { showSettings = false; scanQr() },
                 onDismiss = { showSettings = false },
             )
@@ -176,14 +176,16 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
     }
 
     /**
-     * The PC chose what Ambient shows (names the phone doesn't have are ignored). A minute later,
-     * media no longer shown is deleted: the PC sends it again if it's shown again.
+     * The PC chose what Ambient shows (names the phone doesn't have are ignored). A few minutes
+     * later, media no longer shown is deleted: the PC sends it again if it's shown again.
+     * The wait is longer than the prune's 2-minute keep window, so files that arrived just before
+     * this selection are old enough to go if it doesn't show them.
      */
     override fun select(names: List<String>) {
         library.select(names)
         refreshLibrary()
         main.removeCallbacks(prune)
-        main.postDelayed(prune, 60_000)
+        main.postDelayed(prune, 180_000)
     }
 
     private val prune = Runnable {
@@ -201,8 +203,16 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
         reportLibrary()
     }
 
+    /** The PC changed Ambient settings: apply what's valid, save, and report what we now have. */
+    override fun settings(mode: String?, idleMinutes: Int?, rotateSeconds: Int?, clock: Boolean?) {
+        main.post {
+            ambient.value = ambient.value.merged(mode, idleMinutes, rotateSeconds, clock).also { it.save(this) }
+            reportLibrary()
+        }
+    }
+
     private fun reportLibrary() {
-        link.reportLibrary(libraryItems.value.map { it.name }, selected.value.map { it.name })
+        link.reportLibrary(libraryItems.value.map { it.name }, selected.value.map { it.name }, ambient.value)
     }
 
     override fun muted(muted: Muted) {

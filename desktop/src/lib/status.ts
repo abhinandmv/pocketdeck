@@ -11,15 +11,35 @@ export type Status = {
   adb_error: string | null;
   server_error: string | null;
   errors: { at: number; key: string; error: string }[];
-  ambient: Record<string, { have: string[]; selected: string[] }>;
+  ambient: Record<
+    string,
+    { have: string[]; selected: string[]; settings: AmbientSettings | null }
+  >;
 };
+
+/** A phone's Ambient settings (media.rs `AmbientSettings`). The phone takes only the choices below. */
+export type AmbientSettings = {
+  mode: "auto" | "keysOnly" | "ambientOnly";
+  idleMinutes: number;
+  rotateSeconds: number;
+  clock: boolean;
+};
+
+export const IDLE_CHOICES = [1, 2, 5, 10, 30];
+export const ROTATE_CHOICES = [0, 30, 60, 300, 1800];
 
 /** How a phone is connected right now; USB wins when it's on both. */
 export function linkOf(status: Status, deckId: string): Link | undefined {
-  const links = status.connected.filter((c) => c.deck === deckId).map((c) => c.link);
+  const links = status.connected
+    .filter((c) => c.deck === deckId)
+    .map((c) => c.link);
   return links.includes("usb") ? "usb" : links[0];
 }
 
 export function linkText(link: Link | undefined): string {
-  return link === "usb" ? "Connected over USB" : link === "wifi" ? "Connected over Wi-Fi" : "Not connected";
+  return link === "usb"
+    ? "Connected over USB"
+    : link === "wifi"
+      ? "Connected over Wi-Fi"
+      : "Not connected";
 }

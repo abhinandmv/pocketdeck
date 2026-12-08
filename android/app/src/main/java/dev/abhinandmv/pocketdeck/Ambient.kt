@@ -47,7 +47,7 @@ import java.text.DateFormat
 import java.util.Date
 import kotlin.random.Random
 
-enum class DisplayMode { AUTO, DECK_ONLY, AMBIENT_ONLY }
+enum class DisplayMode(val wire: String) { AUTO("auto"), DECK_ONLY("keysOnly"), AMBIENT_ONLY("ambientOnly") }
 
 /** Ambient mode's settings, kept on the phone so Ambient works with no computer at all. */
 data class AmbientSettings(
@@ -64,6 +64,18 @@ data class AmbientSettings(
             .putInt("rotateSeconds", rotateSeconds).putBoolean("clock", clock)
             .apply()
     }
+
+    /**
+     * These settings with the Agent's changes applied. Each value is taken only if it's one the
+     * phone offers; anything else (or missing) keeps the current value, and the phone's next
+     * report shows the Agent what it really has.
+     */
+    fun merged(mode: String?, idleMinutes: Int?, rotateSeconds: Int?, clock: Boolean?) = AmbientSettings(
+        mode = DisplayMode.entries.firstOrNull { it.wire == mode } ?: this.mode,
+        idleMinutes = idleMinutes?.takeIf { it in IDLE_CHOICES } ?: this.idleMinutes,
+        rotateSeconds = rotateSeconds?.takeIf { it in ROTATE_CHOICES } ?: this.rotateSeconds,
+        clock = clock ?: this.clock,
+    )
 
     companion object {
         val IDLE_CHOICES = listOf(1, 2, 5, 10, 30)

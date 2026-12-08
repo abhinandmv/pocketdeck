@@ -1,5 +1,6 @@
 package dev.abhinandmv.pocketdeck
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -29,5 +30,17 @@ class AmbientTest {
         // Tapped after it went away: Keys stay until the idle time runs out.
         assertFalse(shouldShowAmbient(auto, now = 60_000, lastTouch = 30_000, awaySince = 10_000))
         assertTrue(shouldShowAmbient(auto, now = 30_000 + 5 * min, lastTouch = 30_000, awaySince = 10_000))
+    }
+
+    @Test
+    fun takesOnlyValidSettingsFromTheAgent() {
+        val now = AmbientSettings(mode = DisplayMode.AUTO, idleMinutes = 5, rotateSeconds = 60, clock = true)
+        assertEquals(
+            AmbientSettings(DisplayMode.AMBIENT_ONLY, idleMinutes = 10, rotateSeconds = 0, clock = false),
+            now.merged("ambientOnly", 10, 0, false),
+        )
+        // Unknown mode, an idle time the phone doesn't offer, a negative interval: all kept as they were.
+        assertEquals(now, now.merged("sometimes", 7, -1, null))
+        assertEquals(now.copy(mode = DisplayMode.DECK_ONLY), now.merged("keysOnly", null, null, null))
     }
 }

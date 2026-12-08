@@ -40,6 +40,9 @@ class AgentLink(
 
         /** The Agent set the Ambient selection (library item names). */
         fun select(names: List<String>)
+
+        /** The Agent changed Ambient settings; null = not sent. Unchecked: see [AmbientSettings.merged]. */
+        fun settings(mode: String?, idleMinutes: Int?, rotateSeconds: Int?, clock: Boolean?)
     }
 
     // Pings make a pulled cable or a lost Wi-Fi show up as a failure within seconds.
@@ -81,12 +84,17 @@ class AgentLink(
      * Tells the Agent what's in the library and what Ambient shows (item names only). Sent on
      * connecting and after every change; dropped while not connected (the next connect resends).
      */
-    fun reportLibrary(items: List<String>, selected: List<String>) {
+    fun reportLibrary(items: List<String>, selected: List<String>, settings: AmbientSettings) {
         val open = socket.takeIf { connectedOn != null } ?: return
         open.send(
             JSONObject().put("type", "library")
                 .put("items", org.json.JSONArray(items.take(MAX_REPORTED)))
                 .put("selected", org.json.JSONArray(selected.take(MAX_REPORTED)))
+                .put(
+                    "settings",
+                    JSONObject().put("mode", settings.mode.wire).put("idleMinutes", settings.idleMinutes)
+                        .put("rotateSeconds", settings.rotateSeconds).put("clock", settings.clock),
+                )
                 .toString(),
         )
     }
@@ -152,6 +160,12 @@ class AgentLink(
             }
             "result" -> events.result(msg.optString("keyId"), msg.optBoolean("ok"))
             "select" -> msg.optJSONArray("names")?.let { a -> events.select((0 until a.length()).map { a.optString(it) }) }
+            "settings" -> events.settings(
+                msg.optString("mode").ifEmpty { null },
+                if (msg.has("idleMinutes")) msg.optInt("idleMinutes", -1) else null,
+                if (msg.has("rotateSeconds")) msg.optInt("rotateSeconds", -1) else null,
+                if (msg.opt("clock") is Boolean) msg.getBoolean("clock") else null,
+            )
             "state" -> msg.optJSONObject("muted")?.let { events.muted(Muted(it.optBoolean("mic"), it.optBoolean("speaker"))) }
         }
     }
