@@ -2,6 +2,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import PagesEditor from "$lib/PagesEditor.svelte";
+  import MediaLibrary from "$lib/MediaLibrary.svelte";
   import { open } from "@tauri-apps/plugin-dialog";
 
   type Link = "usb" | "wifi";
@@ -106,6 +107,8 @@
     </section>
 
     <PagesEditor />
+
+    <MediaLibrary />
 
     {#if status.errors.length}
       <section>

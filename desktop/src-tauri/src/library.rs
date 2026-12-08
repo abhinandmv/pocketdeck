@@ -1,0 +1,244 @@
+//! The Agent's Media library (see CONTEXT.md): pictures and videos copied into PocketDeck's own
+//! folder, so they can go to any phone without choosing them from disk again. Files are stored
+//! as `<sha256>.<ext>`, so adding the same file twice keeps one copy.
+
+use std::{
+    fs::{self, File},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+
+use crate::{agent::random_hex, media};
+
+pub struct Library {
+    dir: PathBuf,
+    /// One change at a time: adds copy into the folder that lists and deletes read.
+    lock: Mutex<()>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Item {
+    /// `<sha256>.<ext>`: also the item's ID.
+    pub name: String,
+    /// Where the file is, for the window's thumbnail (served from the library folder only).
+    pub path: PathBuf,
+    pub size: u64,
+    pub video: bool,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct AddReport {
+    pub added: usize,
+    /// Already in the library, so not copied again.
+    pub duplicates: usize,
+    /// One message per file that couldn't be added.
+    pub problems: Vec<String>,
+}
+
+impl Library {
+    pub fn new(dir: PathBuf) -> Library {
+        let _ = fs::create_dir_all(&dir);
+        Library {
+            dir,
+            lock: Mutex::new(()),
+        }
+    }
+
+    /// Everything in the library, oldest first.
+    pub fn items(&self) -> Vec<Item> {
+        let _one = self.lock.lock().unwrap();
+        let mut files: Vec<_> = fs::read_dir(&self.dir)
+            .map(|d| d.flatten().collect())
+            .unwrap_or_default();
+        files.retain(|f| f.file_name().to_str().is_some_and(is_library_name));
+        files.sort_by_key(|f| (f.metadata().and_then(|m| m.modified()).ok(), f.file_name()));
+        files
+            .iter()
+            .map(|f| {
+                let name = f.file_name().to_string_lossy().into_owned();
+                Item {
+                    video: media::is_video(&name),
+                    size: f.metadata().map_or(0, |m| m.len()),
+                    path: f.path(),
+                    name,
+                }
+            })
+            .collect()
+    }
+
+    /// Copies each file in (blocking: reads every byte). Bad files are reported, not fatal.
+    pub fn add(&self, paths: &[PathBuf]) -> AddReport {
+        let mut report = AddReport::default();
+        for path in paths {
+            match self.add_one(path) {
+                Ok(true) => report.added += 1,
+                Ok(false) => report.duplicates += 1,
+                Err(e) => report.problems.push(e),
+            }
+        }
+        report
+    }
+
+    /// True if copied in, false if it was already there.
+    fn add_one(&self, path: &Path) -> Result<bool, String> {
+        let name = display_name(path);
+        let ext = path
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        if !media::is_supported(&ext) {
+            return Err(format!(
+                "\"{name}\" isn't a picture or video the phone can show."
+            ));
+        }
+        let size = fs::metadata(path)
+            .ok()
+            .filter(|m| m.is_file())
+            .ok_or_else(|| format!("Couldn't read \"{name}\"."))?
+            .len();
+        if size > media::MAX_FILE_BYTES {
+            return Err(format!("\"{name}\" is bigger than 500 MB."));
+        }
+        // Copy and hash in one pass, into a temporary file inside the library folder (so the
+        // final rename can't cross disks), then name it by its checksum.
+        let temp = self.dir.join(format!(".adding-{}.tmp", random_hex(6)));
+        let copied = (|| -> std::io::Result<String> {
+            let mut from = File::open(path)?;
+            let mut to = File::create(&temp)?;
+            let mut hash = Sha256::new();
+            let mut buf = vec![0u8; 256 * 1024];
+            loop {
+                let n = from.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                hash.update(&buf[..n]);
+                to.write_all(&buf[..n])?;
+            }
+            to.sync_all()?;
+            Ok(hex::encode(hash.finalize()))
+        })();
+        let result = match copied {
+            Ok(sha) => {
+                let _one = self.lock.lock().unwrap();
+                let target = self.dir.join(format!("{sha}.{ext}"));
+                if target.exists() {
+                    Ok(false)
+                } else {
+                    fs::rename(&temp, &target)
+                        .map(|()| true)
+                        .map_err(|e| e.to_string())
+                }
+            }
+            Err(e) => Err(format!("Couldn't copy \"{name}\": {e}")),
+        };
+        let _ = fs::remove_file(&temp);
+        result
+    }
+
+    pub fn delete(&self, name: &str) -> Result<(), String> {
+        if !is_library_name(name) {
+            return Err("That isn't in the library.".into());
+        }
+        let _one = self.lock.lock().unwrap();
+        fs::remove_file(self.dir.join(name)).map_err(|e| format!("Couldn't delete it: {e}"))
+    }
+}
+
+/// `<64 hex>.<supported ext>`: anything else in the folder (or asked for) is ignored.
+fn is_library_name(name: &str) -> bool {
+    let Some((sha, ext)) = name.split_once('.') else {
+        return false;
+    };
+    sha.len() == 64
+        && sha
+            .chars()
+            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+        && media::is_supported(ext)
+}
+
+fn display_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("pocketdeck-lib-{}", random_hex(6)));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn file(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
+        let path = dir.join(name);
+        fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn copies_in_once_and_lists_oldest_first() {
+        let src = temp_dir();
+        let lib = Library::new(temp_dir());
+        let a = file(&src, "sunset.PNG", b"sunset");
+        let report = lib.add(&[a.clone(), file(&src, "clip.mp4", b"video")]);
+        assert_eq!((report.added, report.duplicates), (2, 0));
+
+        // Same bytes under another name: one copy.
+        let again = lib.add(&[a, file(&src, "copy-of-sunset.png", b"sunset")]);
+        assert_eq!((again.added, again.duplicates), (0, 2));
+
+        let items = lib.items();
+        assert_eq!(items.len(), 2);
+        assert!(items[0].name.ends_with(".png") && !items[0].video);
+        assert!(items[1].video);
+        assert_eq!(items[0].size, 6);
+        // The original can go away: the library has its own copy.
+        fs::remove_dir_all(&src).unwrap();
+        assert!(lib.items()[0].path.exists());
+        assert!(
+            fs::read_dir(&lib.dir)
+                .unwrap()
+                .flatten()
+                .all(|f| !f.file_name().to_string_lossy().ends_with(".tmp"))
+        );
+    }
+
+    #[test]
+    fn refuses_what_the_phone_cant_show() {
+        let src = temp_dir();
+        let lib = Library::new(temp_dir());
+        let big = file(&src, "huge.mp4", b"");
+        File::options()
+            .write(true)
+            .open(&big)
+            .unwrap()
+            .set_len(media::MAX_FILE_BYTES + 1)
+            .unwrap();
+        let report = lib.add(&[file(&src, "notes.txt", b"hi"), big, src.join("missing.png")]);
+        assert_eq!(report.added, 0);
+        assert_eq!(report.problems.len(), 3);
+        assert!(report.problems[1].contains("500 MB"));
+        assert!(lib.items().is_empty());
+    }
+
+    #[test]
+    fn deletes_only_library_items() {
+        let src = temp_dir();
+        let lib = Library::new(temp_dir());
+        lib.add(&[file(&src, "a.png", b"a")]);
+        let name = lib.items()[0].name.clone();
+        assert!(lib.delete("../../etc/passwd").is_err());
+        assert!(lib.delete("notes.txt").is_err());
+        lib.delete(&name).unwrap();
+        assert!(lib.items().is_empty());
+    }
+}

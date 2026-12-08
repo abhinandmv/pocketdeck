@@ -3,6 +3,7 @@ mod adb;
 mod agent;
 mod deck;
 mod icons;
+mod library;
 mod media;
 mod pages;
 mod system;
@@ -168,6 +169,29 @@ async fn site_icon(url: String) -> Result<String, String> {
         .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+fn library_items(library: tauri::State<Arc<library::Library>>) -> Vec<library::Item> {
+    library.items()
+}
+
+/// Copies pictures and videos into the Media library (skipping ones already there).
+#[tauri::command]
+async fn library_add(app: AppHandle, paths: Vec<String>) -> Result<library::AddReport, String> {
+    let library = app.state::<Arc<library::Library>>().inner().clone();
+    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
+    tauri::async_runtime::spawn_blocking(move || library.add(&paths))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn library_delete(
+    library: tauri::State<Arc<library::Library>>,
+    name: String,
+) -> Result<(), String> {
+    library.delete(&name)
+}
+
 /// Sends pictures and videos to one phone as its Ambient media (replacing what it has).
 #[tauri::command]
 async fn send_media(app: AppHandle, deck_id: String, paths: Vec<String>) -> Result<usize, String> {
@@ -203,6 +227,7 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let agent = Arc::new(Agent::load(dir.clone()));
+            app.manage(Arc::new(library::Library::new(dir.join("library"))));
             app.manage(Arc::new(Pages::load(dir)));
             app.manage(agent.clone());
             let handle = app.handle().clone();
@@ -226,7 +251,10 @@ pub fn run() {
             save_pages,
             app_icon,
             site_icon,
-            send_media
+            send_media,
+            library_items,
+            library_add,
+            library_delete
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

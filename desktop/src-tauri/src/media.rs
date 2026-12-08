@@ -31,6 +31,16 @@ const CHUNK: usize = 256 * 1024;
 const IMAGES: [&str; 8] = ["jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp"];
 const VIDEOS: [&str; 6] = ["mp4", "webm", "mkv", "3gp", "mov", "m4v"];
 
+/// A picture or video extension the phone can show (lower-case).
+pub fn is_supported(ext: &str) -> bool {
+    IMAGES.contains(&ext) || VIDEOS.contains(&ext)
+}
+
+pub fn is_video(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, ext)| VIDEOS.contains(&ext.to_lowercase().as_str()))
+}
+
 /// Where to queue messages for each connected Deck's socket (by Deck ID). Kept by deck.rs.
 pub type Links = Mutex<HashMap<String, mpsc::Sender<Message>>>;
 /// Transfers waiting for the Deck's `mediaDone`, by transfer ID.
@@ -66,7 +76,7 @@ fn describe(path: &Path) -> Result<MediaFile, String> {
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    if !IMAGES.contains(&ext.as_str()) && !VIDEOS.contains(&ext.as_str()) {
+    if !is_supported(&ext) {
         return Err(format!(
             "\"{name}\" isn't a picture or video the phone can show."
         ));
