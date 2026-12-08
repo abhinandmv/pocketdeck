@@ -42,7 +42,10 @@ class AgentLink(
         fun select(names: List<String>)
 
         /** The Agent changed Ambient settings; null = not sent. Unchecked: see [AmbientSettings.merged]. */
-        fun settings(mode: String?, idleMinutes: Int?, rotateSeconds: Int?, clock: Boolean?, clockStyle: String?)
+        fun settings(mode: String?, idleMinutes: Int?, rotateSeconds: Int?, clock: Boolean?, clockStyle: String?, music: Boolean?)
+
+        /** What's playing on the computer (null: nothing), and its cover as a `data:` URL when it's new. */
+        fun nowPlaying(track: NowPlaying?, artwork: String?)
     }
 
     // Pings make a pulled cable or a lost Wi-Fi show up as a failure within seconds.
@@ -94,10 +97,17 @@ class AgentLink(
                     "settings",
                     JSONObject().put("mode", settings.mode.wire).put("idleMinutes", settings.idleMinutes)
                         .put("rotateSeconds", settings.rotateSeconds).put("clock", settings.clock)
-                        .put("clockStyle", settings.clockStyle.wire),
+                        .put("clockStyle", settings.clockStyle.wire).put("music", settings.music),
                 )
                 .toString(),
         )
+    }
+
+    /** A tap on the now-playing card: one of [NowPlaying.CONTROLS], nothing else (ADR 0002). */
+    fun music(control: String): Boolean {
+        if (control !in NowPlaying.CONTROLS) return false
+        val open = socket.takeIf { connectedOn != null } ?: return false
+        return open.send(JSONObject().put("type", "music").put("control", control).toString())
     }
 
     fun press(keyId: String): Boolean {
@@ -167,6 +177,23 @@ class AgentLink(
                 if (msg.has("rotateSeconds")) msg.optInt("rotateSeconds", -1) else null,
                 if (msg.opt("clock") is Boolean) msg.getBoolean("clock") else null,
                 msg.optString("clockStyle").ifEmpty { null },
+                if (msg.opt("music") is Boolean) msg.getBoolean("music") else null,
+            )
+            "nowPlaying" -> events.nowPlaying(
+                msg.optJSONObject("track")?.let { t ->
+                    NowPlaying(
+                        app = t.optString("app"),
+                        title = t.optString("title"),
+                        artist = t.optString("artist"),
+                        durationMs = t.optLong("durationMs"),
+                        positionMs = t.optLong("positionMs"),
+                        playing = t.optBoolean("playing"),
+                        shuffle = t.optBoolean("shuffle"),
+                        repeat = t.optString("repeat", "off"),
+                        id = t.optString("id"),
+                    )
+                },
+                msg.optString("artwork").ifEmpty { null },
             )
             "state" -> msg.optJSONObject("muted")?.let { events.muted(Muted(it.optBoolean("mic"), it.optBoolean("speaker"))) }
         }

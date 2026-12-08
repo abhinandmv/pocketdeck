@@ -112,7 +112,7 @@
           {#each ROTATE_CHOICES as r}<option value={r}>{rotateText(r)}</option>{/each}
         </select>
       </label>
-      <p class="muted">The clock is set on the <b>Clock</b> page.</p>
+      <p class="muted">The clock and now playing are set on the <b>Ambient</b> page.</p>
     </section>
   {/if}
 

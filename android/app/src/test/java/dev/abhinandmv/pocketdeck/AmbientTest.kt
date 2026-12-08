@@ -53,4 +53,24 @@ class AmbientTest {
         // Every style has a distinct name on the wire.
         assertEquals(ClockStyle.entries.size, ClockStyle.entries.map { it.wire }.toSet().size)
     }
+
+    @Test
+    fun overlayIsTheClockAndMusicSwitches() {
+        val d = AmbientSettings()
+        assertEquals("today's phones keep their clock and no card", Overlay.CLOCK, d.overlay)
+        assertEquals(Overlay.BOTH, d.merged(null, null, null, null, null, true).overlay)
+        assertEquals(Overlay.MUSIC, d.merged(null, null, null, false, null, true).overlay)
+        assertEquals(Overlay.NOTHING, d.merged(null, null, null, false, null, false).overlay)
+        // Every pair of switches is exactly one choice.
+        assertEquals(4, Overlay.entries.map { it.clock to it.music }.toSet().size)
+    }
+
+    @Test
+    fun progressMovesOnOnlyWhilePlaying() {
+        val t = NowPlaying("spotify", "Perfect", "Ed Sheeran", 263_400, 115_000, playing = true, shuffle = false, repeat = "off", id = "1", receivedAt = 1_000)
+        assertEquals(117_000, t.positionAt(3_000))
+        assertEquals("never past the end", 263_400, t.positionAt(10_000_000))
+        assertEquals(115_000, t.copy(playing = false).positionAt(3_000))
+        assertEquals(listOf("shuffle", "previous", "playpause", "next", "repeat"), NowPlaying.CONTROLS)
+    }
 }

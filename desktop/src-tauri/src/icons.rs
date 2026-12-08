@@ -72,6 +72,19 @@ pub fn site_icon(url: &str) -> Result<String, String> {
     Err("That site doesn't seem to have an icon.".into())
 }
 
+/// A public `https://` image (e.g. Spotify's cover art) as a `data:` URL, with the same
+/// protections as site icons: no local addresses, no proxy, a size limit.
+pub fn image_data_url(url: &str) -> Result<String, String> {
+    if !url.starts_with("https://") {
+        return Err("Only https:// images are fetched.".into());
+    }
+    let (kind, bytes) = fetch(&client(true), url, MAX_ICON * 2)?;
+    if !kind.starts_with("image/") || bytes.is_empty() {
+        return Err("That isn't an image.".into());
+    }
+    Ok(format!("data:{kind};base64,{}", base64(&bytes)))
+}
+
 fn client(public_only: bool) -> ureq::Agent {
     // The same crypto as the Wi-Fi listener, so there's one TLS stack to build (no C toolchain).
     #[allow(deprecated)]
@@ -265,7 +278,7 @@ fn attr(tag: &str, name: &str) -> Option<String> {
     None
 }
 
-fn base64(bytes: &[u8]) -> String {
+pub fn base64(bytes: &[u8]) -> String {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {

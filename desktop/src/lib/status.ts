@@ -24,6 +24,8 @@ export type AmbientSettings = {
   rotateSeconds: number;
   clock: boolean;
   clockStyle: "thin" | "bold" | "condensed" | "serif" | "mono";
+  /** The now-playing card; with `clock` it makes the Show choice. */
+  music: boolean;
 };
 
 export const CLOCK_STYLES: [AmbientSettings["clockStyle"], string][] = [

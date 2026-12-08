@@ -2,8 +2,16 @@
   import { invoke } from "@tauri-apps/api/core";
   import { CLOCK_STYLES, linkOf, type AmbientSettings, type Status } from "./status";
 
-  /** Ambient's clock on each phone: shown or not, and its style. The phone keeps the settings. */
+  /** What each phone's Ambient shows in its corner (clock, now playing, both, nothing) and the clock's style. The phone keeps the settings. */
   let { status }: { status: Status } = $props();
+
+  /** The Show choice: [label, clock, music]. "Both" puts them side by side on one row. */
+  const OVERLAYS: [string, boolean, boolean][] = [
+    ["Clock", true, false],
+    ["Music", false, true],
+    ["Both", true, true],
+    ["Nothing", false, false],
+  ];
 
   /** The phone being set (each keeps its own clock): the one picked, else the first that can be changed. */
   let picked = $state<string | null>(null);
@@ -42,10 +50,10 @@
 
 </script>
 
-<h1>Clock</h1>
+<h1>Ambient</h1>
 
 {#if status.paired.length === 0}
-  <p class="muted">Pair a phone first: its Ambient clock is set here.</p>
+  <p class="muted">Pair a phone first: its Ambient is set here.</p>
 {:else}
   <div class="phone">
     <label
@@ -61,21 +69,31 @@
   <p class="muted">
     {sameOnAll
       ? "Changes go to every connected phone. Phones that aren't connected keep their own until you change them again."
-      : "Each phone keeps its own clock settings."}
+      : "Each phone keeps its own settings."}
   </p>
 {/if}
 
 {#if deckId && !settings}
-  <p class="muted">Connect this phone (USB, or Wi-Fi from Settings) to change its clock. It keeps showing its current clock meanwhile.</p>
+  <p class="muted">Connect this phone (USB, or Wi-Fi from Settings) to change its Ambient. It keeps its current settings meanwhile.</p>
 {:else if settings}
   {#if error}<p class="error">{error}</p>{/if}
 
-  <label class="switch">
-    <input type="checkbox" checked={settings.clock} onchange={(e) => change({ clock: e.currentTarget.checked })} />
-    Show the clock on Ambient
-  </label>
+  <h2>Show</h2>
+  <div class="row" role="radiogroup" aria-label="Show">
+    {#each OVERLAYS as [label, clock, music]}
+      {@const on = settings.clock === clock && settings.music === music}
+      <button class="choice" class:on role="radio" aria-checked={on} onclick={() => change({ clock, music })}>{label}</button>
+    {/each}
+  </div>
+  <p class="muted">
+    {settings.music
+      ? "Music: what Spotify or Apple Music is playing on this computer, with working controls. It shows only while something plays."
+      : settings.clock
+        ? "The clock in a corner of Ambient."
+        : "Just the pictures and videos."}
+  </p>
 
-  <h2>Style</h2>
+  <h2>Clock style</h2>
   <p class="muted">The time and the date below it both use the style.</p>
   <div class="styles" role="radiogroup" aria-label="Clock style">
     {#each CLOCK_STYLES as [value, text]}
@@ -93,7 +111,7 @@
       </button>
     {/each}
   </div>
-  {#if !settings.clock}<p class="muted">Turn the clock on to pick its style.</p>{/if}
+  {#if !settings.clock}<p class="muted">Show the clock (Clock or Both) to pick its style.</p>{/if}
 {/if}
 
 <style>
@@ -113,9 +131,13 @@
     border-radius: 6px;
     padding: 0.3rem;
   }
-  .switch {
-    display: block;
-    margin: 0.5rem 0;
+  .row {
+    display: flex;
+    gap: 0.4rem;
+  }
+  .choice.on {
+    border-color: #3ddc84;
+    background: #1f3a2a;
   }
   .styles {
     display: grid;

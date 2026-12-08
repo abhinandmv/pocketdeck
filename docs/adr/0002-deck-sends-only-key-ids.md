@@ -11,3 +11,4 @@ The same reasoning sets how a Deck proves who it is: each Deck has its own token
 - A Deck may learn *which* live toggle a Key is (`mic`, `speaker`) so it can draw its state, but never how the Agent carries it out, and never error text (which can name commands or URLs).
 - Every Deck connection, over USB or Wi-Fi, must prove it holds its token; USB is not trusted just because it is a cable.
 - One token per Deck, so "Forget" cuts off a lost phone without re-pairing the others.
+- The now-playing card on Ambient (#19) is the one other thing a Deck can ask for: `music {control}`, where `control` is one of a fixed list (play/pause, next, previous, shuffle, repeat). Like a Key ID, it names something the Agent already knows how to do; the Agent picks the music app itself and ignores anything off the list.

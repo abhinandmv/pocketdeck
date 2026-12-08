@@ -6,6 +6,7 @@ mod deck;
 mod icons;
 mod library;
 mod media;
+mod music;
 mod pages;
 mod system;
 mod wifi;
@@ -271,6 +272,7 @@ pub fn run() {
         .manage(media::Links::default())
         .manage(media::Pending::default())
         .manage(media::Cancels::default())
+        .manage(watch::channel(music::Playing::default()).0)
         .manage(media::Retries::default())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
@@ -287,6 +289,7 @@ pub fn run() {
             update(&handle, |s| s.paired = agent.paired());
             tauri::async_runtime::spawn(deck::serve_usb(handle.clone()));
             tauri::async_runtime::spawn(watch_muted(handle.clone()));
+            tauri::async_runtime::spawn(music::watch(handle.clone()));
             tauri::async_runtime::spawn(adb::watch(handle.clone(), agent.clone()));
             if agent.wifi_enabled() {
                 tauri::async_runtime::spawn(async move {

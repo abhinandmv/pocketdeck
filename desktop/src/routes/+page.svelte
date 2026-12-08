@@ -6,16 +6,16 @@
   import PhonesPage from "$lib/PhonesPage.svelte";
   import PhonePage from "$lib/PhonePage.svelte";
   import SettingsPage from "$lib/SettingsPage.svelte";
-  import ClockPage from "$lib/ClockPage.svelte";
+  import AmbientPage from "$lib/AmbientPage.svelte";
   import type { Status } from "$lib/status";
 
-  type View = { page: "phones" } | { page: "phone"; deckId: string } | { page: "keys" } | { page: "library"; phone?: string } | { page: "clock" } | { page: "settings" };
+  type View = { page: "phones" } | { page: "phone"; deckId: string } | { page: "keys" } | { page: "library"; phone?: string } | { page: "ambient" } | { page: "settings" };
 
   const NAV = [
     { page: "phones", label: "Phones", icon: "📱" },
     { page: "keys", label: "Keys", icon: "⌨️" },
     { page: "library", label: "Media library", icon: "🖼️" },
-    { page: "clock", label: "Clock", icon: "🕒" },
+    { page: "ambient", label: "Ambient", icon: "🌙" },
     { page: "settings", label: "Settings", icon: "⚙️" },
   ] as const;
 
@@ -59,8 +59,8 @@
       {:else if view.page === "library"}
         <h1>Media library</h1>
         {#key view.phone}<MediaLibrary {status} phone={view.phone} />{/key}
-      {:else if view.page === "clock"}
-        <ClockPage {status} />
+      {:else if view.page === "ambient"}
+        <AmbientPage {status} />
       {:else}
         <SettingsPage {status} />
       {/if}

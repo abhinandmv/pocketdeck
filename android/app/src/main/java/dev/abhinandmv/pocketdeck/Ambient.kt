@@ -35,6 +35,32 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import android.os.SystemClock
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.Image
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil3.ImageLoader
@@ -46,7 +72,6 @@ import kotlinx.coroutines.delay
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
-import kotlin.random.Random
 
 enum class DisplayMode(val wire: String) { AUTO("auto"), DECK_ONLY("keysOnly"), AMBIENT_ONLY("ambientOnly") }
 
@@ -59,6 +84,41 @@ enum class ClockStyle(val wire: String, val label: String) {
     MONO("mono", "Mono"),
 }
 
+/** What Ambient shows in its corner: the clock, the now-playing card, both on one row, or nothing. */
+enum class Overlay(val label: String, val clock: Boolean, val music: Boolean) {
+    CLOCK("Clock", true, false),
+    MUSIC("Music", false, true),
+    BOTH("Both", true, true),
+    NOTHING("Nothing", false, false),
+}
+
+/**
+ * What's playing on the computer, as the Agent sent it. [receivedAt] (elapsedRealtime) lets the
+ * progress bar move on between messages.
+ */
+data class NowPlaying(
+    val app: String,
+    val title: String,
+    val artist: String,
+    val durationMs: Long,
+    val positionMs: Long,
+    val playing: Boolean,
+    val shuffle: Boolean,
+    /** "off", "all" or "one". */
+    val repeat: String,
+    val id: String,
+    val receivedAt: Long = 0,
+) {
+    /** Where playback is at [now]: moving on while playing, never past the end. */
+    fun positionAt(now: Long): Long =
+        (positionMs + if (playing) (now - receivedAt).coerceAtLeast(0) else 0).coerceAtMost(durationMs)
+
+    companion object {
+        /** The card's buttons; the only things the Deck may ask the Agent to do with music. */
+        val CONTROLS = listOf("shuffle", "previous", "playpause", "next", "repeat")
+    }
+}
+
 /** Ambient mode's settings, kept on the phone so Ambient works with no computer at all. */
 data class AmbientSettings(
     val mode: DisplayMode = DisplayMode.AUTO,
@@ -68,12 +128,14 @@ data class AmbientSettings(
     val rotateSeconds: Int = 60,
     val clock: Boolean = true,
     val clockStyle: ClockStyle = ClockStyle.THIN,
+    /** The now-playing card. With [clock] it makes the Show choice (see [Overlay]). */
+    val music: Boolean = false,
 ) {
     fun save(context: Context) {
         context.getSharedPreferences("ambient", Context.MODE_PRIVATE).edit()
             .putString("mode", mode.name).putInt("idleMinutes", idleMinutes)
             .putInt("rotateSeconds", rotateSeconds).putBoolean("clock", clock)
-            .putString("clockStyle", clockStyle.wire)
+            .putString("clockStyle", clockStyle.wire).putBoolean("music", music)
             .apply()
     }
 
@@ -82,13 +144,24 @@ data class AmbientSettings(
      * phone offers; anything else (or missing) keeps the current value, and the phone's next
      * report shows the Agent what it really has.
      */
-    fun merged(mode: String?, idleMinutes: Int?, rotateSeconds: Int?, clock: Boolean?, clockStyle: String? = null) = AmbientSettings(
+    fun merged(
+        mode: String?,
+        idleMinutes: Int?,
+        rotateSeconds: Int?,
+        clock: Boolean?,
+        clockStyle: String? = null,
+        music: Boolean? = null,
+    ) = AmbientSettings(
         mode = DisplayMode.entries.firstOrNull { it.wire == mode } ?: this.mode,
         idleMinutes = idleMinutes?.takeIf { it in IDLE_CHOICES } ?: this.idleMinutes,
         rotateSeconds = rotateSeconds?.takeIf { it in ROTATE_CHOICES } ?: this.rotateSeconds,
         clock = clock ?: this.clock,
         clockStyle = ClockStyle.entries.firstOrNull { it.wire == clockStyle } ?: this.clockStyle,
+        music = music ?: this.music,
     )
+
+    /** What Ambient shows in its corner. */
+    val overlay: Overlay get() = Overlay.entries.first { it.clock == clock && it.music == music }
 
     companion object {
         val IDLE_CHOICES = listOf(1, 2, 5, 10, 30)
@@ -103,6 +176,7 @@ data class AmbientSettings(
                 rotateSeconds = p.getInt("rotateSeconds", d.rotateSeconds).takeIf { it in ROTATE_CHOICES } ?: d.rotateSeconds,
                 clock = p.getBoolean("clock", d.clock),
                 clockStyle = ClockStyle.entries.firstOrNull { it.wire == p.getString("clockStyle", null) } ?: d.clockStyle,
+                music = p.getBoolean("music", d.music),
             )
         }
     }
@@ -139,9 +213,21 @@ fun rememberMediaImages(): ImageLoader {
 
 fun isVideo(file: File) = file.extension.lowercase() in MediaReceiver.VIDEOS
 
-/** Full-screen Ambient: the Ambient selection (rotating or fixed), an optional drifting clock. */
+/**
+ * Full-screen Ambient: the Ambient selection (rotating or fixed), and in a drifting corner the
+ * clock and/or the now-playing card (see [Overlay]). [onCardBounds] tells the caller where the
+ * card is, so taps on it don't count as waking up.
+ */
 @Composable
-fun AmbientScreen(media: List<File>, settings: AmbientSettings, modifier: Modifier = Modifier) {
+fun AmbientScreen(
+    media: List<File>,
+    settings: AmbientSettings,
+    nowPlaying: NowPlaying?,
+    artwork: ImageBitmap?,
+    onControl: (String) -> Unit,
+    onCardBounds: (Rect?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val images = rememberMediaImages()
     var index by remember(media) { mutableIntStateOf(0) }
     LaunchedEffect(media, settings.rotateSeconds) {
@@ -173,7 +259,24 @@ fun AmbientScreen(media: List<File>, settings: AmbientSettings, modifier: Modifi
                 }
             }
         }
-        if (settings.clock) DriftingClock(settings.clockStyle, Modifier.align(Alignment.BottomStart))
+        val card = nowPlaying.takeIf { settings.music }
+        if (card == null) LaunchedEffect(Unit) { onCardBounds(null) }
+        val bounds = Modifier.onGloballyPositioned { onCardBounds(it.boundsInRoot()) }
+        if (card != null && !settings.clock) {
+            // Music on its own: the card at the bottom, in the middle.
+            NowPlayingCard(card, artwork, onControl, Modifier.align(Alignment.BottomCenter).offset(y = (-24).dp).then(bounds))
+        } else if (settings.clock || card != null) {
+            // A fixed spot in the corner: it stays put.
+            Box(Modifier.align(Alignment.BottomStart).offset(24.dp, (-24).dp)) {
+                // Both: the clock and the card side by side on one row.
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+                    if (settings.clock) ClockFace(settings.clockStyle)
+                    if (card != null) {
+                        NowPlayingCard(card, artwork, onControl, bounds)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -209,19 +312,17 @@ private fun LoopingVideo(file: File, modifier: Modifier) {
     }
 }
 
-/** Time and date in a corner, moving to a new nearby spot every minute so they don't burn in. */
+/** Time and date in the chosen style. */
 @Composable
-private fun DriftingClock(style: ClockStyle, modifier: Modifier) {
+private fun ClockFace(style: ClockStyle) {
     var now by remember { mutableStateOf(Date()) }
-    var spot by remember { mutableStateOf(0 to 0) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(60_000L - System.currentTimeMillis() % 60_000L) // on the minute
             now = Date()
-            spot = Random.nextInt(0, 48) to Random.nextInt(-32, 0)
         }
     }
-    Column(modifier.offset((24 + spot.first).dp, (-24 + spot.second).dp)) {
+    Column {
         val (family, weight) = when (style) {
             ClockStyle.THIN -> FontFamily.SansSerif to FontWeight.Light
             ClockStyle.BOLD -> FontFamily.SansSerif to FontWeight.Bold
@@ -236,3 +337,85 @@ private fun DriftingClock(style: ClockStyle, modifier: Modifier) {
 
 /** Android's narrow sans-serif ("sans-serif-condensed"), on every phone since Android 4.1. */
 private val condensed by lazy { FontFamily(android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.NORMAL)) }
+
+/**
+ * The now-playing card: cover, title, artist, progress and the controls, on glass tinted by
+ * the cover. Taps on its buttons go to the computer; taps elsewhere on it do nothing.
+ */
+@Composable
+private fun NowPlayingCard(track: NowPlaying, artwork: ImageBitmap?, onControl: (String) -> Unit, modifier: Modifier) {
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(track) {
+        while (true) {
+            now = SystemClock.elapsedRealtime()
+            delay(500)
+        }
+    }
+    val shape = RoundedCornerShape(28.dp)
+    val white = Color.White
+    Row(
+        modifier.width(440.dp).clip(shape)
+            // Clear glass: a faint frosted fill and a bright edge, so the wallpaper shows through.
+            .background(Brush.linearGradient(listOf(white.copy(alpha = 0.10f), white.copy(alpha = 0.03f))))
+            .border(1.dp, Brush.linearGradient(listOf(white.copy(alpha = 0.45f), white.copy(alpha = 0.12f))), shape)
+            .clickable(remember { MutableInteractionSource() }, indication = null) {}
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Box(Modifier.size(112.dp).clip(RoundedCornerShape(18.dp)).background(white.copy(alpha = 0.1f))) {
+            if (artwork != null) Image(artwork, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+        Column(Modifier.weight(1f)) {
+            Text(track.title, color = white, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(track.artist, color = white.copy(alpha = 0.75f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val at = track.positionAt(now)
+            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(minutes(at), color = white.copy(alpha = 0.8f), fontSize = 12.sp)
+                Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(white.copy(alpha = 0.25f))) {
+                    val done = if (track.durationMs > 0) at.toFloat() / track.durationMs else 0f
+                    Box(Modifier.fillMaxWidth(done).height(4.dp).background(white))
+                }
+                Text(minutes(track.durationMs), color = white.copy(alpha = 0.8f), fontSize = 12.sp)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Control(Icons.shuffle, "Shuffle", on = track.shuffle) { onControl("shuffle") }
+                Control(Icons.previous, "Previous") { onControl("previous") }
+                Control(if (track.playing) Icons.pause else Icons.play, if (track.playing) "Pause" else "Play", big = true) { onControl("playpause") }
+                Control(Icons.next, "Next") { onControl("next") }
+                Control(if (track.repeat == "one") Icons.repeatOne else Icons.repeat, "Repeat", on = track.repeat != "off") { onControl("repeat") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Control(icon: ImageVector, label: String, on: Boolean = true, big: Boolean = false, onClick: () -> Unit) {
+    Icon(
+        icon,
+        contentDescription = label,
+        tint = Color.White.copy(alpha = if (on) 1f else 0.45f),
+        modifier = Modifier.size(if (big) 48.dp else 40.dp).clip(CircleShape).clickable(onClick = onClick).padding(8.dp),
+    )
+}
+
+/** 263400 → "4:23". */
+private fun minutes(ms: Long): String {
+    val s = ms / 1000
+    return "%d:%02d".format(s / 60, s % 60)
+}
+
+/** Material's media icons, as paths (no icon library needed). */
+private object Icons {
+    private fun icon(name: String, path: String) = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
+        .addPath(PathParser().parsePathString(path).toNodes(), fill = SolidColor(Color.White))
+        .build()
+
+    val play = icon("play", "M8,5v14l11,-7z")
+    val pause = icon("pause", "M6,19h4V5H6v14zM14,5v14h4V5h-4z")
+    val next = icon("next", "M6,18l8.5,-6L6,6v12zM16,6v12h2V6h-2z")
+    val previous = icon("previous", "M6,6h2v12H6zM9.5,12l8.5,6V6z")
+    val shuffle = icon("shuffle", "M10.59,9.17L5.41,4L4,5.41l5.17,5.17 1.42,-1.41zM14.5,4l2.04,2.04L4,18.59 5.41,20 17.96,7.46 20,9.5V4h-5.5zM14.83,13.41l-1.41,1.41 3.13,3.13L14.5,20H20v-5.5l-2.04,2.04 -3.13,-3.13z")
+    val repeat = icon("repeat", "M7,7h10v3l4,-4 -4,-4v3H5v6h2V7zM17,17H7v-3l-4,4 4,4v-3h12v-6h-2v4z")
+    val repeatOne = icon("repeatOne", "M7,7h10v3l4,-4 -4,-4v3H5v6h2V7zM17,17H7v-3l-4,4 4,4v-3h12v-6h-2v4zM13,15V9h-1l-2,1v1h1.5v4H13z")
+}

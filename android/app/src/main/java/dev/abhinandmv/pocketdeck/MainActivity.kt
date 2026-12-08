@@ -22,6 +22,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.geometry.Rect
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -72,6 +75,11 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
     private val ambient by lazy { mutableStateOf(AmbientSettings.load(this)) }
     private val libraryItems = mutableStateOf<List<MediaLibrary.Item>>(emptyList())
     private val selected = mutableStateOf<List<MediaLibrary.Item>>(emptyList())
+    /** What's playing on the computer, and its cover (kept per track). */
+    private val nowPlaying = mutableStateOf<NowPlaying?>(null)
+    private val artwork = mutableStateOf<ImageBitmap?>(null)
+    /** Where the now-playing card is on screen: taps there aren't "waking up" taps. */
+    private val cardBounds = mutableStateOf<Rect?>(null)
     /** Percent of media received from the computer, or null when nothing is arriving. */
     private val receiving = mutableStateOf<Int?>(null)
     /** When the computer went away (elapsedRealtime), or 0 while connected. */
@@ -126,7 +134,10 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
                 // Watches every touch (without taking it) to reset the idle timer.
                 awaitPointerEventScope {
                     while (true) {
-                        awaitPointerEvent(PointerEventPass.Initial)
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val at = event.changes.firstOrNull()?.position
+                        // A tap on the now-playing card controls the music; it doesn't wake the Keys.
+                        if (at != null && cardBounds.value?.contains(at) == true) continue
                         now = SystemClock.elapsedRealtime()
                         lastTouch = now
                     }
@@ -138,6 +149,10 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
                 AmbientScreen(
                     selected.value.map { it.file },
                     settings,
+                    nowPlaying.value,
+                    artwork.value,
+                    onControl = { link.music(it) },
+                    onCardBounds = { cardBounds.value = it },
                     // Takes the waking tap, so it never presses the Key underneath.
                     Modifier.clickable(remember { MutableInteractionSource() }, indication = null) {
                         if (settings.mode == DisplayMode.AMBIENT_ONLY) gearUntil = SystemClock.elapsedRealtime() + 5_000
@@ -209,10 +224,25 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
         reportLibrary()
     }
 
+    /** What's playing changed. A new track's cover comes with it; otherwise the last one stays. */
+    override fun nowPlaying(track: NowPlaying?, artwork: String?) {
+        val before = nowPlaying.value
+        nowPlaying.value = track?.copy(receivedAt = SystemClock.elapsedRealtime())
+        if (artwork != null) {
+            this.artwork.value = runCatching {
+                val bytes = android.util.Base64.decode(artwork.substringAfter("base64,"), android.util.Base64.DEFAULT)
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            }.getOrNull()
+        } else if (track == null || track.id != before?.id || track.app != before.app) {
+            this.artwork.value = null
+        }
+        if (track == null) cardBounds.value = null
+    }
+
     /** The PC changed Ambient settings: apply what's valid, save, and report what we now have. */
-    override fun settings(mode: String?, idleMinutes: Int?, rotateSeconds: Int?, clock: Boolean?, clockStyle: String?) {
+    override fun settings(mode: String?, idleMinutes: Int?, rotateSeconds: Int?, clock: Boolean?, clockStyle: String?, music: Boolean?) {
         main.post {
-            ambient.value = ambient.value.merged(mode, idleMinutes, rotateSeconds, clock, clockStyle).also { it.save(this) }
+            ambient.value = ambient.value.merged(mode, idleMinutes, rotateSeconds, clock, clockStyle, music).also { it.save(this) }
             reportLibrary()
         }
     }

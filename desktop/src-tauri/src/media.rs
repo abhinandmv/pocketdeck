@@ -239,6 +239,10 @@ pub struct AmbientSettings {
     /// "thin", "bold", "condensed", "serif" or "mono". Absent from older phones: thin.
     #[serde(default = "thin")]
     pub clock_style: String,
+    /// The now-playing card on Ambient. With `clock`, it makes the Show choice: Clock, Music,
+    /// Both (one row) or Nothing. Absent from older phones: off.
+    #[serde(default)]
+    pub music: bool,
 }
 
 fn thin() -> String {
@@ -463,7 +467,8 @@ mod tests {
                 idle_minutes: 10,
                 rotate_seconds: 0,
                 clock: false,
-                clock_style: "thin".into()
+                clock_style: "thin".into(),
+                music: false
             })
         );
         // A phone from before clock styles: still read, as the thin clock it shows.

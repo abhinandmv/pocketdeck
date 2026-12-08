@@ -23,6 +23,7 @@ use crate::{
     actions,
     agent::{Agent, Link, random_hex},
     media::{self, Links},
+    music,
     pages::Pages,
     system::Muted,
 };
@@ -121,6 +122,22 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(stream: S, link: Link, app: A
         }
     }
 
+    // What's playing, for Ambient's card. The cover art goes once per track per connection.
+    let mut playing = app.state::<music::Watch>().subscribe();
+    let mut sent_art: Option<String> = None;
+    let mut now_playing = |p: &music::Playing| {
+        let key = p.track.as_ref().map(|t| format!("{}:{}", t.app, t.id));
+        let with_art = key.is_some() && key != sent_art;
+        if with_art {
+            sent_art = key;
+        }
+        music::message(p, with_art)
+    };
+    let first = now_playing(&playing.borrow_and_update().clone());
+    if ws.send(Message::text(first)).await.is_err() {
+        return;
+    }
+
     // Anything else that needs this socket (media transfers) queues here. Short, so a big
     // transfer waits for the socket instead of piling up in memory.
     let (out_tx, mut outgoing) = mpsc::channel::<Message>(4);
@@ -154,6 +171,19 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(stream: S, link: Link, app: A
                 } else if let Ok(msg) = serde_json::from_str::<Value>(text) {
                     if msg["type"] == "mediaDone" {
                         media::done(&app, &msg);
+                    } else if msg["type"] == "music" {
+                        // A tap on Ambient's now-playing card: one of a fixed list, for the
+                        // app on the card (ADR 0002).
+                        let control = msg["control"].as_str().unwrap_or_default();
+                        let on = playing.borrow().track.as_ref().map(|t| t.app.clone());
+                        if let (Some(on), true) = (on, music::CONTROLS.contains(&control)) {
+                            let (app, control) = (app.clone(), control.to_string());
+                            tauri::async_runtime::spawn_blocking(move || {
+                                if let Err(e) = music::control(&on, &control) {
+                                    crate::log_error(&app, format!("Now playing: {control}"), e);
+                                }
+                            });
+                        }
                     } else if msg["type"] == "library" {
                         let report = media::parse_report(&msg);
                         crate::update(&app, |s| s.set_ambient(&deck_id, Some(report)));
@@ -171,6 +201,12 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(stream: S, link: Link, app: A
             // Lagging behind just means several saves happened; the current Pages cover them all.
             _ = saved.recv() => {
                 if ws.send(Message::text(pages.deck_message())).await.is_err() {
+                    break;
+                }
+            }
+            Ok(()) = playing.changed() => {
+                let msg = now_playing(&playing.borrow_and_update().clone());
+                if ws.send(Message::text(msg)).await.is_err() {
                     break;
                 }
             }

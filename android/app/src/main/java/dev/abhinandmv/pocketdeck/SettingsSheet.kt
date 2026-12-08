@@ -78,10 +78,18 @@ fun SettingsSheet(
                     if (settings.rotateSeconds == 0) Hint("Keeps the first one on screen, like a fixed live wallpaper.")
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Clock", Modifier.weight(1f))
-                    Switch(settings.clock, { onChange(settings.copy(clock = it)) })
+                Label("On Ambient")
+                Choices(Overlay.entries.map { it to it.label }, settings.overlay) {
+                    onChange(settings.copy(clock = it.clock, music = it.music))
                 }
+                Hint(
+                    when (settings.overlay) {
+                        Overlay.CLOCK -> "The clock in a corner."
+                        Overlay.MUSIC -> "What's playing on your computer (Spotify or Apple Music), with its controls."
+                        Overlay.BOTH -> "The clock and what's playing, side by side."
+                        Overlay.NOTHING -> "Just the pictures and videos."
+                    },
+                )
                 if (settings.clock) {
                     Label("Clock style")
                     Choices(ClockStyle.entries.map { it to it.label }, settings.clockStyle) { onChange(settings.copy(clockStyle = it)) }

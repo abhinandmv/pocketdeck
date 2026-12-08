@@ -80,7 +80,7 @@ fn supported() -> Result<(), String> {
 }
 
 /// Runs a fixed AppleScript (never one built from user text).
-fn osascript(script: &str) -> Result<String, String> {
+pub fn osascript(script: &str) -> Result<String, String> {
     let out = Command::new("osascript")
         .args(["-e", script])
         .output()
