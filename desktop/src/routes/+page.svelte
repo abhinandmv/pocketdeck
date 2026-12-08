@@ -8,7 +8,7 @@
   import SettingsPage from "$lib/SettingsPage.svelte";
   import type { Status } from "$lib/status";
 
-  type View = { page: "phones" } | { page: "phone"; deckId: string } | { page: "keys" } | { page: "library" } | { page: "settings" };
+  type View = { page: "phones" } | { page: "phone"; deckId: string } | { page: "keys" } | { page: "library"; phone?: string } | { page: "settings" };
 
   const NAV = [
     { page: "phones", label: "Phones", icon: "📱" },
@@ -50,13 +50,13 @@
       {#if view.page === "phones"}
         <PhonesPage {status} onopen={(deckId) => (view = { page: "phone", deckId })} />
       {:else if view.page === "phone"}
-        <PhonePage {status} deckId={view.deckId} onback={() => (view = { page: "phones" })} />
+        <PhonePage {status} deckId={view.deckId} onback={() => (view = { page: "phones" })} onchoose={(phone) => (view = { page: "library", phone })} />
       {:else if view.page === "keys"}
         <h1>Keys</h1>
         <PagesEditor />
       {:else if view.page === "library"}
         <h1>Media library</h1>
-        <MediaLibrary />
+        {#key view.phone}<MediaLibrary {status} phone={view.phone} />{/key}
       {:else}
         <SettingsPage {status} />
       {/if}

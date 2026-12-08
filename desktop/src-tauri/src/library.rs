@@ -29,6 +29,8 @@ pub struct Item {
     pub path: PathBuf,
     pub size: u64,
     pub video: bool,
+    /// A still picture of a video, made by the PC (the window can't draw a frame of some videos).
+    pub thumb: Option<PathBuf>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -63,7 +65,9 @@ impl Library {
             .iter()
             .map(|f| {
                 let name = f.file_name().to_string_lossy().into_owned();
+                let thumb = self.thumb_path(&name);
                 Item {
+                    thumb: thumb.exists().then_some(thumb),
                     video: media::is_video(&name),
                     size: f.metadata().map_or(0, |m| m.len()),
                     path: f.path(),
@@ -177,9 +181,46 @@ impl Library {
             return Err("That isn't in the library.".into());
         }
         let _one = self.lock.lock().unwrap();
+        let _ = fs::remove_file(self.thumb_path(name));
         fs::remove_file(self.dir.join(name)).map_err(|e| format!("Couldn't delete it: {e}"))
     }
+
+    /// `thumbs/<name>.png`: the name the system previewer writes.
+    fn thumb_path(&self, name: &str) -> PathBuf {
+        self.dir.join("thumbs").join(format!("{name}.png"))
+    }
+
+    /// Makes the missing video thumbnails (blocking: about a second each). Videos without one
+    /// still show in the window, drawn by the web view where it can.
+    pub fn make_thumbs(&self) {
+        let videos: Vec<String> = self
+            .items()
+            .into_iter()
+            .filter(|i| i.video && i.thumb.is_none())
+            .map(|i| i.name)
+            .collect();
+        for name in videos {
+            make_thumb(&self.dir.join(&name), &self.dir.join("thumbs"));
+        }
+    }
 }
+
+/// macOS's own previewer, which decodes videos the web view won't.
+#[cfg(target_os = "macos")]
+fn make_thumb(video: &Path, out: &Path) {
+    let _ = fs::create_dir_all(out);
+    let _ = std::process::Command::new("qlmanage")
+        .args(["-t", "-s", "256", "-o"])
+        .arg(out)
+        .arg(video)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+// shortcut: no PC-made thumbnails off macOS yet; add one (e.g. Windows' thumbnail cache) when PocketDeck ships there.
+#[cfg(not(target_os = "macos"))]
+fn make_thumb(_video: &Path, _out: &Path) {}
 
 /// `<64 hex>.<supported ext>`: anything else in the folder (or asked for) is ignored.
 pub fn is_library_name(name: &str) -> bool {
@@ -293,5 +334,21 @@ mod tests {
         assert!(lib.delete("notes.txt").is_err());
         lib.delete(&name).unwrap();
         assert!(lib.items().is_empty());
+    }
+
+    #[test]
+    fn lists_and_deletes_a_videos_thumbnail() {
+        let src = temp_dir();
+        let lib = Library::new(temp_dir());
+        lib.add(&[file(&src, "clip.mp4", b"video")]);
+        let name = lib.items()[0].name.clone();
+        assert_eq!(lib.items()[0].thumb, None);
+        fs::create_dir_all(lib.dir.join("thumbs")).unwrap();
+        fs::write(lib.thumb_path(&name), b"png").unwrap();
+        // The thumbnails folder isn't an item itself.
+        assert_eq!(lib.items().len(), 1);
+        assert_eq!(lib.items()[0].thumb, Some(lib.thumb_path(&name)));
+        lib.delete(&name).unwrap();
+        assert!(!lib.thumb_path(&name).exists());
     }
 }

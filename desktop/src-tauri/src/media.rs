@@ -298,6 +298,7 @@ mod tests {
             path: PathBuf::from(format!("/lib/{c}.{ext}")),
             size: 1,
             video: false,
+            thumb: None,
         };
         let library = vec![item('a', "png"), item('b', "mp4"), item('c', "gif")];
         let have = vec![library[0].name.clone(), format!("{}.jpg", sha('d'))]; // d: phone-only

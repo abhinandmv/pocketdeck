@@ -1,13 +1,29 @@
 <script lang="ts">
-  import { invoke } from "@tauri-apps/api/core";
-  import AmbientPicker from "./AmbientPicker.svelte";
+  import { convertFileSrc, invoke } from "@tauri-apps/api/core";
   import ConfirmButton from "./ConfirmButton.svelte";
   import { linkOf, linkText, type Status } from "./status";
 
-  let { status, deckId, onback }: { status: Status; deckId: string; onback: () => void } = $props();
+  type Item = { name: string; path: string; video: boolean; thumb: string | null };
+
+  let {
+    status,
+    deckId,
+    onback,
+    onchoose,
+  }: { status: Status; deckId: string; onback: () => void; onchoose: (deckId: string) => void } = $props();
 
   const deck = $derived(status.paired.find((d) => d.id === deckId));
   const link = $derived(linkOf(status, deckId));
+  const report = $derived(status.ambient[deckId]);
+
+  let library = $state<Item[]>([]);
+  $effect(() => {
+    invoke<Item[]>("library_items").then((items) => (library = items));
+  });
+
+  /** What it shows from the PC library (drawn), and how many it shows that only the phone has. */
+  const fromPc = $derived(library.filter((i) => report?.selected.includes(i.name)));
+  const phoneOnly = $derived((report?.selected.length ?? 0) - fromPc.length);
 
   async function forget() {
     await invoke("forget", { deckId });
@@ -28,10 +44,26 @@
 
   <section>
     <h2>Ambient</h2>
-    {#if link}
-      <AmbientPicker {deckId} report={status.ambient[deckId]} />
+    {#if !link}
+      <p class="muted">Connect this phone (USB, or Wi-Fi from Settings) to see and change what its Ambient shows. It keeps showing its current choice meanwhile.</p>
+    {:else if !report}
+      <p class="muted">Waiting for the phone to report its media…</p>
     {:else}
-      <p class="muted">Connect this phone (USB, or Wi-Fi from Settings) to choose what its Ambient shows. It keeps showing its current choice meanwhile.</p>
+      <p class="muted">
+        Showing {report.selected.length}{phoneOnly ? ` (+${phoneOnly} picked on the phone)` : ""}.
+      </p>
+      {#if fromPc.length}
+        <div class="strip">
+          {#each fromPc as item (item.name)}
+            {#if item.video && !item.thumb}
+              <video src={`${convertFileSrc(item.path)}#t=0.1`} preload="metadata" muted></video>
+            {:else}
+              <img src={convertFileSrc(item.thumb ?? item.path)} alt="" loading="lazy" />
+            {/if}
+          {/each}
+        </div>
+      {/if}
+      <button onclick={() => onchoose(deckId)}>Choose in Media library</button>
     {/if}
   </section>
 
@@ -53,5 +85,20 @@
   }
   header h1 {
     margin: 0;
+  }
+  .strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 0.75rem;
+    max-width: 700px;
+  }
+  .strip img,
+  .strip video {
+    width: 56px;
+    height: 56px;
+    object-fit: cover;
+    border-radius: 6px;
+    background: #222;
   }
 </style>

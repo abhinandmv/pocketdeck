@@ -200,9 +200,13 @@ fn library_items(library: tauri::State<Arc<library::Library>>) -> Vec<library::I
 async fn library_add(app: AppHandle, paths: Vec<String>) -> Result<library::AddReport, String> {
     let library = app.state::<Arc<library::Library>>().inner().clone();
     let paths: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
-    tauri::async_runtime::spawn_blocking(move || library.add(&paths))
-        .await
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let report = library.add(&paths);
+        library.make_thumbs();
+        report
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -249,7 +253,11 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let agent = Arc::new(Agent::load(dir.clone()));
-            app.manage(Arc::new(library::Library::new(dir.join("library"))));
+            let library = Arc::new(library::Library::new(dir.join("library")));
+            // Thumbnails for videos added before the PC made them (shown from the next visit).
+            let thumbs = library.clone();
+            std::thread::spawn(move || thumbs.make_thumbs());
+            app.manage(library);
             app.manage(Arc::new(Pages::load(dir)));
             app.manage(agent.clone());
             let handle = app.handle().clone();
