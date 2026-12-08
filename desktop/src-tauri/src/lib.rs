@@ -1,15 +1,22 @@
+mod actions;
 mod adb;
 mod agent;
 mod deck;
+mod pages;
 mod wifi;
 
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{Arc, Mutex},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use qrcode::{render::svg, QrCode};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::broadcast;
 
 use agent::{Agent, DeckInfo, Link};
+use pages::{Page, Pages};
 
 /// What the window shows. Sent to it as a `status` event whenever it changes.
 /// Holds no secrets: tokens and codes never reach the window except the QR being shown.
@@ -22,6 +29,26 @@ pub struct Status {
     wifi_error: Option<String>,
     adb_error: Option<String>,
     server_error: Option<String>,
+    /// Recent failed Actions, newest last.
+    errors: Vec<ActionError>,
+}
+
+#[derive(Clone, PartialEq, Serialize)]
+pub struct ActionError {
+    /// Seconds since 1970.
+    at: u64,
+    key: String,
+    error: String,
+}
+
+pub fn log_error(app: &AppHandle, key: String, error: String) {
+    let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    update(app, |s| {
+        s.errors.push(ActionError { at, key, error });
+        if s.errors.len() > 10 {
+            s.errors.remove(0);
+        }
+    });
 }
 
 #[derive(Clone, PartialEq, Serialize)]
@@ -74,6 +101,23 @@ fn wifi_pairing_qr(app: AppHandle, agent: tauri::State<Arc<Agent>>) -> Result<St
 }
 
 #[tauri::command]
+fn get_pages(pages: tauri::State<Arc<Pages>>) -> Vec<Page> {
+    pages.all()
+}
+
+/// Saves the whole layout and sends it to every connected Deck.
+#[tauri::command]
+fn save_pages(
+    pages: tauri::State<Arc<Pages>>,
+    saved: tauri::State<broadcast::Sender<()>>,
+    new: Vec<Page>,
+) -> Result<(), String> {
+    pages.save(new)?;
+    let _ = saved.send(()); // no Decks connected is fine
+    Ok(())
+}
+
+#[tauri::command]
 fn forget(app: AppHandle, agent: tauri::State<Arc<Agent>>, deck_id: String) {
     agent.forget(&deck_id); // its open connection closes at its next ping
     update(&app, |s| s.paired = agent.paired());
@@ -85,8 +129,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(Mutex::new(Status::default()))
         .manage(Mutex::new(None::<wifi::Running>))
+        .manage(broadcast::channel::<()>(4).0)
         .setup(|app| {
-            let agent = Arc::new(Agent::load(app.path().app_data_dir()?));
+            let dir = app.path().app_data_dir()?;
+            let agent = Arc::new(Agent::load(dir.clone()));
+            app.manage(Arc::new(Pages::load(dir)));
             app.manage(agent.clone());
             let handle = app.handle().clone();
             update(&handle, |s| s.paired = agent.paired());
@@ -99,7 +146,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![status, set_wifi, wifi_pairing_qr, forget])
+        .invoke_handler(tauri::generate_handler![status, set_wifi, wifi_pairing_qr, forget, get_pages, save_pages])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

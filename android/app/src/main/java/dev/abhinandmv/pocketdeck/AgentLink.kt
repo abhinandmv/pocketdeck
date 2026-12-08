@@ -24,8 +24,15 @@ import javax.net.ssl.X509TrustManager
 class AgentLink(
     private val pairing: Pairing,
     private val finder: Finder,
-    private val onStatus: (String) -> Unit,
+    private val events: Events,
 ) {
+    interface Events {
+        /** [connected] is the Link in use, or null while not connected. */
+        fun status(text: String, connected: Link?)
+        fun pages(json: String)
+        fun result(keyId: String, ok: Boolean)
+    }
+
     // Pings make a pulled cable or a lost Wi-Fi show up as a failure within seconds.
     private val client = OkHttpClient.Builder().pingInterval(5, TimeUnit.SECONDS).build()
     private val main = Handler(Looper.getMainLooper())
@@ -45,7 +52,7 @@ class AgentLink(
         stop()
         running = true
         if (!pairing.canTry(Link.USB) && !pairing.canTry(Link.WIFI)) {
-            return onStatus("Not paired yet.\nPlug this phone into a computer running PocketDeck,\nor tap Pair over Wi-Fi.")
+            return events.status("Not paired yet.\nPlug this phone into a computer running PocketDeck,\nor tap Pair over Wi-Fi.", null)
         }
         attempt(first)
     }
@@ -60,9 +67,15 @@ class AgentLink(
         connectedOn = null
     }
 
+    /** Asks the Agent to run a Key's Action. False if there's no connection to send it on. */
+    fun press(keyId: String): Boolean {
+        val open = socket.takeIf { connectedOn != null } ?: return false
+        return open.send(JSONObject().put("type", "press").put("keyId", keyId).toString())
+    }
+
     private fun attempt(link: Link) {
         if (!pairing.canTry(link)) return failed(link)
-        onStatus("Looking for the Agent…")
+        events.status("Looking for the Agent…", null)
         val request: Request
         val http: OkHttpClient
         if (link == Link.USB) {
@@ -94,10 +107,12 @@ class AgentLink(
                 if (!asked || !pairing.savePaired(msg)) webSocket.close(1000, null)
             }
             "pages" -> {
+                events.pages(text)
                 connectedOn = link
                 retryMs = 1_000L
-                onStatus(if (link == Link.USB) "Connected over USB" else "Connected over Wi-Fi")
+                events.status(if (link == Link.USB) "Connected over USB" else "Connected over Wi-Fi", link)
             }
+            "result" -> events.result(msg.optString("keyId"), msg.optBoolean("ok"))
         }
     }
 
@@ -131,7 +146,7 @@ class AgentLink(
     }
 
     private fun retryLater() {
-        onStatus("Agent not reachable. Retrying…")
+        events.status("Agent not reachable. Retrying…", null)
         main.postDelayed({ attempt(Link.USB) }, retryMs)
         retryMs = (retryMs * 2).coerceAtMost(30_000L)
     }

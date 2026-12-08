@@ -1,6 +1,7 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
+  import PagesEditor from "$lib/PagesEditor.svelte";
 
   type Link = "usb" | "wifi";
   type Status = {
@@ -11,6 +12,7 @@
     wifi_error: string | null;
     adb_error: string | null;
     server_error: string | null;
+    errors: { at: number; key: string; error: string }[];
   };
 
   let status = $state<Status | null>(null);
@@ -76,6 +78,19 @@
       {/if}
     </section>
 
+    <PagesEditor />
+
+    {#if status.errors.length}
+      <section>
+        <h2>Recent problems</h2>
+        <ul>
+          {#each status.errors.toReversed() as e}
+            <li><span class="muted">{new Date(e.at * 1000).toLocaleTimeString()}</span> <b>{e.key}</b> {e.error}</li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+
     <section>
       <h2>Wi-Fi</h2>
       <label>
@@ -121,7 +136,7 @@
   .name {
     font-weight: 600;
   }
-  .muted {
+  :global(.muted) {
     color: #9a9a9a;
   }
   li button {
@@ -142,10 +157,10 @@
     padding: 0.5rem;
     margin-top: 0.75rem;
   }
-  .error {
+  :global(.error) {
     color: #ff6b6b;
   }
-  button {
+  :global(button) {
     background: #2a2a2a;
     color: inherit;
     border: 1px solid #444;

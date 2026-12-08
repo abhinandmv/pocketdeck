@@ -8,6 +8,7 @@ use tauri::{AppHandle, Manager};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::TcpListener,
+    sync::{broadcast, mpsc},
     time::timeout,
 };
 use tokio_rustls::TlsAcceptor;
@@ -18,7 +19,11 @@ use tokio_tungstenite::tungstenite::{
     Message,
 };
 
-use crate::agent::{random_hex, Agent, Link};
+use crate::{
+    actions,
+    agent::{random_hex, Agent, Link},
+    pages::Pages,
+};
 
 pub const USB_PORT: u16 = 47321;
 pub const WIFI_PORT: u16 = 47322;
@@ -91,17 +96,40 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(stream: S, link: Link, app: A
             return;
         }
     }
-    if ws.send(Message::text(r#"{"type":"pages","pages":[]}"#)).await.is_err() {
+    let pages = app.state::<Arc<Pages>>().inner().clone();
+    // Subscribed before the first send, so a save made in between isn't missed.
+    let mut saved = app.state::<broadcast::Sender<()>>().subscribe();
+    if ws.send(Message::text(pages.deck_message())).await.is_err() {
         return;
     }
+    let (results_tx, mut results) = mpsc::channel::<String>(16);
 
     let conn = crate::Conn { deck: deck_id.clone(), link };
     crate::update(&app, |s| s.connected.push(conn.clone()));
-    // The Deck pings every 5 s; 15 s of silence means the Link is gone.
-    while let Ok(Some(Ok(msg))) = timeout(Duration::from_secs(15), ws.next()).await {
-        let wifi_off = link == Link::Wifi && !crate::wifi_on(&app);
-        if msg.is_close() || wifi_off || !agent.is_paired(&deck_id) {
-            break;
+    loop {
+        tokio::select! {
+            // The Deck pings every 5 s; 15 s of silence means the Link is gone.
+            msg = timeout(Duration::from_secs(15), ws.next()) => {
+                let Ok(Some(Ok(msg))) = msg else { break };
+                let wifi_off = link == Link::Wifi && !crate::wifi_on(&app);
+                if msg.is_close() || wifi_off || !agent.is_paired(&deck_id) {
+                    break;
+                }
+                if let Some(key_id) = msg.to_text().ok().and_then(press_of) {
+                    tauri::async_runtime::spawn(press(app.clone(), pages.clone(), key_id, results_tx.clone()));
+                }
+            }
+            // Lagging behind just means several saves happened; the current Pages cover them all.
+            _ = saved.recv() => {
+                if ws.send(Message::text(pages.deck_message())).await.is_err() {
+                    break;
+                }
+            }
+            Some(result) = results.recv() => {
+                if ws.send(Message::text(result)).await.is_err() {
+                    break;
+                }
+            }
         }
     }
     let _ = ws.close(None).await;
@@ -110,6 +138,31 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(stream: S, link: Link, app: A
             s.connected.remove(i);
         }
     });
+}
+
+/// The Key ID from a `press` message. A Deck can only name a Key; what it does is looked up here.
+fn press_of(text: &str) -> Option<String> {
+    let msg: Value = serde_json::from_str(text).ok()?;
+    if msg["type"] != "press" {
+        return None;
+    }
+    msg["keyId"].as_str().filter(|id| id.len() <= 64).map(String::from)
+}
+
+async fn press(app: AppHandle, pages: Arc<Pages>, key_id: String, results: mpsc::Sender<String>) {
+    let key = pages.key(&key_id);
+    let result = match key.clone() {
+        None => Err("That Key no longer exists.".to_string()),
+        Some(k) => tauri::async_runtime::spawn_blocking(move || actions::run(&k.action))
+            .await
+            .unwrap_or_else(|_| Err("The Action crashed.".into())),
+    };
+    if let Err(error) = &result {
+        let name = key.map(|k| if k.label.is_empty() { k.icon } else { k.label }).unwrap_or_default();
+        crate::log_error(&app, name, error.clone());
+    }
+    let reply = json!({ "type": "result", "keyId": key_id, "ok": result.is_ok(), "error": result.err() });
+    let _ = results.send(reply.to_string()).await;
 }
 
 /// Accepts a `hello` with a valid proof, or a `pair` with a valid code (answered with `paired`).

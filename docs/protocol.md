@@ -1,6 +1,6 @@
 # Deck ↔ Agent protocol (draft)
 
-Status: **draft.** Both Links, Pairing and an empty `pages` are implemented; Keys, Actions and Ambient messages are planned. Terms are defined in [CONTEXT.md](../CONTEXT.md).
+Status: **draft.** Both Links, Pairing, `pages`, `press` and `result` are implemented; Ambient messages are planned. Terms are defined in [CONTEXT.md](../CONTEXT.md).
 
 ## Link
 
@@ -38,9 +38,9 @@ A Deck keeps its existing token until a new Pairing succeeds, so a bad code can'
 
 | Direction | Type | Meaning |
 |---|---|---|
-| Agent → Deck | `pages` | All Pages and Keys to display. Sent after the handshake and on every save. Display data only, never Actions. |
-| Deck → Agent | `press` | `{keyId}`. The **only** way a Deck asks for something to happen. *(planned)* |
-| Agent → Deck | `result` | `{keyId, ok, error?}`. The Deck flashes the Key red when `ok` is false. *(planned)* |
+| Agent → Deck | `pages` | All Pages and Keys to display, sent after the handshake and on every save: `{pages: [{id, name, rows, cols, keys: [{id, row, col, label, icon, color, goToPage?}]}]}`. Display data only, never Actions; `goToPage` is the one exception because the Deck handles it. The Deck keeps the last one to show (greyed out) while disconnected. |
+| Deck → Agent | `press` | `{keyId}`. The **only** way a Deck asks for something to happen. The Agent looks the Action up itself. |
+| Agent → Deck | `result` | `{keyId, ok, error?}`. The Deck flashes the Key red when `ok` is false; the Agent window lists the error. A shell command fails if it exits non-zero within 10 s; one still running after 10 s counts as OK. |
 | Agent → Deck | `ambientMedia` | A file for the Deck to keep as Ambient media. *(planned)* |
 | Agent → Deck | `settings` | Display mode (Deck only, Ambient only, Auto) and idle timeout, saved on the Deck. *(planned)* |
 
