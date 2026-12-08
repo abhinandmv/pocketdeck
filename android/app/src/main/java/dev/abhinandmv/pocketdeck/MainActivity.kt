@@ -167,7 +167,6 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
                 libraryItems.value,
                 selected.value.size,
                 receiving.value,
-                onChange = { ambient.value = it; it.save(this); reportLibrary() },
                 onPair = { showSettings = false; scanQr() },
                 onDismiss = { showSettings = false },
             )
