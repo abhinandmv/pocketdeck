@@ -53,7 +53,11 @@ jobs:
           java-version: "21"
       - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
       - name: SDK platform
-        run: sdkmanager "platforms;android-37.0" > /dev/null
+        # Android 37.0 is a preview SDK: its license (accepted by the project owner) has to be accepted
+        # here too before it downloads.
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-37.0" > /dev/null
       - name: Build the signed APK
         working-directory: android
         env:
