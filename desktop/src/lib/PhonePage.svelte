@@ -147,8 +147,9 @@
     gap: 0.4rem;
   }
   .choice.on {
-    border-color: #3ddc84;
-    background: #1f3a2a;
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--on-accent);
   }
   label {
     display: block;
@@ -156,9 +157,9 @@
   }
   select {
     margin-left: 0.3rem;
-    background: #2a2a2a;
+    background: var(--surface-2);
     color: inherit;
-    border: 1px solid #444;
+    border: 1px solid var(--line-2);
     border-radius: 6px;
     padding: 0.25rem;
   }
@@ -175,6 +176,6 @@
     height: 56px;
     object-fit: cover;
     border-radius: 6px;
-    background: #222;
+    background: var(--surface);
   }
 </style>

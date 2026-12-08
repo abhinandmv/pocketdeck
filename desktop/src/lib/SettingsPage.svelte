@@ -110,16 +110,23 @@
 </section>
 
 <section>
-  <h2>Recent problems</h2>
-  {#if status.errors.length === 0}
-    <p class="muted">Nothing has gone wrong lately. Keys that fail are listed here.</p>
-  {:else}
-    <ul class="problems">
-      {#each status.errors.toReversed() as e}
-        <li><span class="muted">{new Date(e.at * 1000).toLocaleTimeString()}</span> <b>{e.key}</b> {e.error}</li>
-      {/each}
-    </ul>
-  {/if}
+  <!-- Folded away: opened only when there's something to look at. -->
+  <details class="problems-box">
+    <summary>
+      <h2>Recent problems</h2>
+      <span class="count" class:none={status.errors.length === 0}>{status.errors.length === 0 ? "Nothing lately" : status.errors.length}</span>
+      <svg class="chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+    </summary>
+    {#if status.errors.length === 0}
+      <p class="muted">Nothing has gone wrong lately. Keys that fail are listed here.</p>
+    {:else}
+      <ul class="problems">
+        {#each status.errors.toReversed() as e}
+          <li><span class="muted">{new Date(e.at * 1000).toLocaleTimeString()}</span> <b>{e.key}</b> {e.error}</li>
+        {/each}
+      </ul>
+    {/if}
+  </details>
 </section>
 
 <style>
@@ -133,9 +140,46 @@
     padding: 0.5rem;
     margin: 0.75rem 0 0.5rem;
   }
+  .problems-box summary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    list-style: none;
+  }
+  .problems-box summary::-webkit-details-marker {
+    display: none;
+  }
+  .problems-box h2 {
+    margin: 0;
+  }
+  .count {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: #4a2326;
+    color: var(--danger);
+  }
+  .count.none {
+    background: var(--surface-2);
+    color: var(--muted);
+  }
+  .chevron {
+    margin-left: auto;
+    color: var(--muted);
+    transition: transform 120ms;
+  }
+  .problems-box[open] .chevron {
+    transform: rotate(180deg);
+  }
+  .problems-box[open] summary {
+    margin-bottom: 12px;
+  }
   .problems {
     list-style: none;
     padding: 0;
+    margin: 0;
   }
   .problems li {
     padding: 0.3rem 0;

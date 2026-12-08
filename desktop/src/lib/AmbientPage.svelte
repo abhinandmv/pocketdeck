@@ -125,9 +125,9 @@
   select {
     margin-left: 0.4rem;
     min-width: 220px;
-    background: #2a2a2a;
+    background: var(--surface-2);
     color: inherit;
-    border: 1px solid #444;
+    border: 1px solid var(--line-2);
     border-radius: 6px;
     padding: 0.3rem;
   }
@@ -136,8 +136,9 @@
     gap: 0.4rem;
   }
   .choice.on {
-    border-color: #3ddc84;
-    background: #1f3a2a;
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--on-accent);
   }
   .styles {
     display: grid;
@@ -151,12 +152,12 @@
     align-items: flex-start;
     gap: 0.15rem;
     padding: 0.8rem 1rem;
-    border: 2px solid #333;
-    background: #111;
+    border: 2px solid var(--line);
+    background: var(--surface);
     text-align: left;
   }
   .style.on {
-    border-color: #3ddc84;
+    border-color: var(--accent);
   }
   .style:disabled {
     opacity: 0.4;

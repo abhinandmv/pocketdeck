@@ -19,6 +19,19 @@
   };
   type Page = { id: string; name: string; rows: number; cols: number; keys: Key[] };
 
+  /** Quick colours for a Key; any other comes from the last swatch. */
+  const SWATCHES: [string, string][] = [
+    ["Graphite", "#2A2F38"], ["Blue", "#1F6FEB"], ["Green", "#1E8F4E"], ["Teal", "#2D6A4F"],
+    ["Indigo", "#4F5BD5"], ["Orange", "#C2410C"], ["Red", "#B42318"], ["Amber", "#B7791F"],
+  ];
+
+  /** A near-black Key would vanish into the dark panel: lift it to graphite, as the phone does. */
+  function keyFace(color: string) {
+    const n = parseInt(color.replace("#", ""), 16);
+    const lum = (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
+    return lum < 0.08 ? "#2A2F38" : color;
+  }
+
   const actionLabels: Record<Action["type"], string> = {
     openUrl: "Open a website",
     launchApp: "Open an app",
@@ -229,8 +242,9 @@
             {@const key = keyAt(row, col)}
             <button
               class="cell"
+              class:filled={!!key}
               class:selected={draft?.row === row && draft?.col === col}
-              style:background={key?.color ?? "transparent"}
+              style:--key={key ? keyFace(key.color) : undefined}
               onclick={() => editCell(row, col)}
               aria-label={key ? `Edit ${key.label || key.icon}` : `Add a Key at row ${row + 1}, column ${col + 1}`}
             >
@@ -249,10 +263,22 @@
       </div>
 
       {#if draft}
+        {@const isNew = !page.keys.some((k) => k.id === draft?.id)}
         <form class="form" onsubmit={(e) => (e.preventDefault(), saveKey())}>
-          {#if !page.keys.some((k) => k.id === draft?.id)}
+          <div class="form-head">
+            <!-- What the Key will look like on the phone. -->
+            <span class="preview" style:--key={keyFace(draft.color)} aria-hidden="true">
+              {#if draft.image}<img src={draft.image} alt="" />{:else}<span class="preview-icon">{toggleIcon[draft.action.type] ?? (draft.icon || "＋")}</span>{/if}
+              <span class="preview-label">{draft.label || "Label"}</span>
+            </span>
+            <div>
+              <h2>{isNew ? "New key" : "Edit key"}</h2>
+              <span class="muted small">{actionLabels[draft.action.type]}</span>
+            </div>
+          </div>
+          {#if isNew}
             <label>
-              Ready-made Key
+              Start from
               <select value="" onchange={(e) => usePreset(e.currentTarget.value)}>
                 <option value="">Start from scratch…</option>
                 {#each PRESET_GROUPS as group, g}
@@ -263,32 +289,41 @@
               </select>
             </label>
           {/if}
+          <h3>Look</h3>
           <label>Label <input bind:value={draft.label} maxlength="30" placeholder="Shown under the icon" /></label>
           {#if toggleIcon[draft.action.type]}
             <p class="muted small">Shows {toggleIcon[draft.action.type]}, and turns red and crossed out on the phone while muted.</p>
           {:else}
-          <label>Icon <input bind:value={draft.icon} maxlength="8" placeholder="An emoji" disabled={!!draft.image} /></label>
-          <div class="image-row">
-            {#if draft.image}
-              <img class="icon-img" src={draft.image} alt="Current icon" />
-              <button type="button" onclick={() => draft && (draft.image = undefined)}>Remove image</button>
-            {:else}
-              <label class="file">
-                Or use an image
-                <input type="file" accept="image/*" onchange={(e) => pickImage(e.currentTarget.files?.[0])} />
-              </label>
-            {/if}
-            {#if draft.action.type === "openUrl" || draft.action.type === "launchApp"}
-              <button type="button" onclick={() => useOwnIcon()} disabled={fetchingIcon}>
-                {fetchingIcon ? "Getting icon…" : draft.action.type === "openUrl" ? "Use the site's icon" : "Use the app's icon"}
-              </button>
-            {/if}
-          </div>
+            <span class="field-name">Icon</span>
+            <div class="image-row">
+              {#if draft.image}
+                <img class="icon-img" src={draft.image} alt="Current icon" />
+                <button type="button" onclick={() => draft && (draft.image = undefined)}>Remove image</button>
+              {:else}
+                <input class="emoji" bind:value={draft.icon} maxlength="8" placeholder="🙂" aria-label="Icon (an emoji)" />
+                <!-- The file picker, drawn as a button. -->
+                <label class="file-button">
+                  Choose image…
+                  <input type="file" accept="image/*" onchange={(e) => pickImage(e.currentTarget.files?.[0])} />
+                </label>
+              {/if}
+              {#if draft.action.type === "openUrl" || draft.action.type === "launchApp"}
+                <button type="button" onclick={() => useOwnIcon()} disabled={fetchingIcon}>
+                  {fetchingIcon ? "Getting icon…" : draft.action.type === "openUrl" ? "Use the site's icon" : "Use the app's icon"}
+                </button>
+              {/if}
+            </div>
           {/if}
-          <div class="field">
-            <span>Colour</span>
-            <input type="color" bind:value={draft.color} aria-label="Colour" />
+          <span class="field-name">Colour</span>
+          <div class="swatches" role="group" aria-label="Colour">
+            {#each SWATCHES as [name, hex]}
+              <button type="button" class="swatch" class:on={draft.color.toLowerCase() === hex.toLowerCase()} style:background={hex} aria-label={name} onclick={() => draft && (draft.color = hex)}></button>
+            {/each}
+            <label class="swatch custom" title="Any colour" style:background={draft.color}>
+              <input type="color" bind:value={draft.color} aria-label="Any colour" />
+            </label>
           </div>
+          <h3>Action</h3>
           <label>
             When pressed
             <select value={draft.action.type} onchange={(e) => setActionType(e.currentTarget.value as Action["type"])}>
@@ -349,10 +384,10 @@
           {/if}
           <div class="buttons">
             <button type="submit" class="primary">Save Key</button>
-            {#if page.keys.some((k) => k.id === draft?.id)}
-              <button type="button" class="danger" onclick={deleteKey}>Delete</button>
-            {/if}
             <button type="button" onclick={() => (draft = null)}>Cancel</button>
+            {#if !isNew}
+              <button type="button" class="danger delete" onclick={deleteKey}>Delete</button>
+            {/if}
           </div>
         </form>
       {:else}
@@ -371,35 +406,62 @@
     margin-bottom: 0.75rem;
   }
   .tabs .active {
-    border-color: #3ddc84;
+    background: var(--accent);
+    color: var(--on-accent);
+    border-color: var(--accent);
+    font-weight: 600;
   }
   .page-settings input[type="number"] {
     width: 3.5rem;
   }
+  /* Keys beside the form when there's room; the form drops below them in a narrow window. */
   .editor {
     display: flex;
+    flex-wrap: wrap;
     gap: 1.25rem;
     align-items: flex-start;
   }
+  /* The Keys sit in a dark panel, like the phone's screen. */
   .grid {
     display: grid;
-    gap: 6px;
-    flex: 1;
-    max-width: 560px;
+    gap: 14px;
+    flex: 1 1 440px;
+    max-width: 640px;
+    padding: 20px 20px 26px;
+    border-radius: 20px;
+    background: #07080a;
+    border: 1px solid var(--line);
   }
   .cell {
-    aspect-ratio: 1;
+    aspect-ratio: 1.1;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    border: 1px dashed #444;
-    border-radius: 10px;
+    gap: 4px;
+    border: 1px dashed #2b313b;
+    border-radius: 16px;
+    background: #0b0d10;
+    color: var(--muted);
     padding: 0.25rem;
     overflow: hidden;
   }
+  /* A Key: raised, lit from above, with a darker edge; it sinks when pressed (as on the phone). */
+  .cell.filled {
+    border: none;
+    color: #fff;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--key) 84%, white), var(--key) 55%, color-mix(in srgb, var(--key) 86%, black));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 5px 0 color-mix(in srgb, var(--key) 50%, black), 0 9px 14px rgba(0, 0, 0, 0.5);
+    transition: transform 45ms ease-out, box-shadow 45ms ease-out, filter 45ms;
+  }
+  .cell.filled:active {
+    transform: translateY(4px);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 0 color-mix(in srgb, var(--key) 50%, black), 0 3px 6px rgba(0, 0, 0, 0.5);
+    filter: brightness(1.18);
+  }
   .cell.selected {
-    outline: 2px solid #3ddc84;
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
   }
   .icon {
     font-size: 1.6rem;
@@ -429,11 +491,9 @@
     align-items: center;
     font-size: 0.85rem;
   }
-  .file input {
-    font-size: 0.8rem;
-  }
   .label {
     font-size: 0.75rem;
+    font-weight: 600;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -443,21 +503,13 @@
     display: flex;
     flex-direction: column;
     gap: 0.6rem;
-    width: 260px;
+    width: 280px;
+    padding: 18px 20px;
+    border-radius: 16px;
+    background: var(--surface);
+    border: 1px solid var(--line);
   }
   .form label {
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
-  }
-  input, select {
-    background: #1e1e1e;
-    color: inherit;
-    border: 1px solid #444;
-    border-radius: 6px;
-    padding: 0.3rem 0.4rem;
-  }
-  .field {
     display: flex;
     flex-direction: column;
     gap: 0.2rem;
@@ -477,5 +529,107 @@
   .small {
     font-size: 0.8rem;
     margin: 0;
+  }
+  /* The Key form. */
+  .form-head {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 4px;
+  }
+  .form-head h2 {
+    margin: 0 0 2px;
+  }
+  .preview {
+    width: 72px;
+    height: 66px;
+    flex: none;
+    border-radius: 14px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    color: #fff;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--key) 84%, white), var(--key) 55%, color-mix(in srgb, var(--key) 86%, black));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 0 color-mix(in srgb, var(--key) 50%, black), 0 7px 12px rgba(0, 0, 0, 0.5);
+    overflow: hidden;
+  }
+  .preview img {
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    object-fit: cover;
+  }
+  .preview-icon {
+    font-size: 22px;
+    line-height: 1;
+  }
+  .preview-label {
+    font-size: 10px;
+    font-weight: 600;
+    max-width: 64px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .form h3 {
+    margin: 10px 0 0;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+  }
+  .field-name {
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .emoji {
+    width: 52px;
+    text-align: center;
+    font-size: 20px;
+    padding: 4px !important;
+  }
+  .form .file-button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    padding: 8px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--line-2);
+    background: var(--surface-2);
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--text) !important;
+    cursor: pointer;
+  }
+  .file-button input,
+  .swatch.custom input {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .swatches {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .swatch {
+    position: relative;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border-radius: 8px;
+    border: 2px solid transparent;
+    cursor: pointer;
+  }
+  .swatch.on {
+    border-color: #fff;
+  }
+  .form .swatch.custom {
+    background-image: conic-gradient(from 0deg, #ff5f5f, #ffd25f, #5fff8f, #5fc8ff, #b45fff, #ff5f5f) !important;
+    box-shadow: inset 0 0 0 3px var(--surface);
+  }
+  .buttons .delete {
+    margin-left: auto;
   }
 </style>

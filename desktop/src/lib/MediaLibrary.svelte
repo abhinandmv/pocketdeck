@@ -137,7 +137,7 @@
 <div class="page" class:open={!!selected}>
   <section>
     <div class="bar">
-      <button onclick={add} disabled={busy}>Add pictures or videos…</button>
+      <button class="primary" onclick={add} disabled={busy}>Add pictures or videos…</button>
       <span class="muted">
         {items.length === 0 ? "Empty: add media here to put it on your phones" : `${items.length} items · ${size(total)} on this computer`}
       </span>
@@ -270,7 +270,8 @@
 <style>
   .page {
     display: grid;
-    grid-template-columns: 1fr;
+    /* minmax(0, …): the tiles wrap inside the card instead of pushing past it. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 1.5rem;
   }
   .page.open {
@@ -289,18 +290,19 @@
   }
   select {
     margin-left: 0.3rem;
-    background: #2a2a2a;
+    background: var(--surface-2);
     color: inherit;
-    border: 1px solid #444;
+    border: 1px solid var(--line-2);
     border-radius: 6px;
     padding: 0.3rem;
   }
   .grid {
     display: grid;
-    /* A fixed size: opening the side panel must not resize the tiles. */
-    grid-template-columns: repeat(auto-fill, 112px);
-    gap: 8px;
-    max-width: 760px;
+    /* Three to a row, shrinking to fit (never scrolling sideways); capped, so closing the
+       side panel doesn't blow them up. */
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    max-width: 420px;
   }
   .tile {
     position: relative;
@@ -309,10 +311,10 @@
     border-radius: 8px;
     overflow: hidden;
     border: 2px solid transparent;
-    background: #222;
+    background: var(--surface);
   }
   .tile.on {
-    border-color: #3ddc84;
+    border-color: var(--accent);
   }
   .tile img,
   .tile video {
@@ -363,7 +365,7 @@
     stroke: rgba(255, 255, 255, 0.2);
   }
   .fill {
-    stroke: #3ddc84;
+    stroke: var(--accent);
     stroke-linecap: round;
     transition: stroke-dasharray 0.2s;
   }
@@ -386,15 +388,15 @@
     position: sticky;
     top: 0;
     align-self: start;
-    background: #18181a;
-    border: 1px solid #262626;
+    background: var(--surface);
+    border: 1px solid var(--line);
     border-radius: 10px;
     padding: 0.75rem 1rem 1rem;
   }
   aside h3 {
     font-size: 0.85rem;
     margin: 1rem 0 0.4rem;
-    color: #9a9a9a;
+    color: var(--muted);
   }
   .phone {
     display: grid;
@@ -434,7 +436,7 @@
     display: block;
   }
   .off {
-    color: #777;
+    color: var(--muted);
   }
   .small {
     font-size: 0.8rem;

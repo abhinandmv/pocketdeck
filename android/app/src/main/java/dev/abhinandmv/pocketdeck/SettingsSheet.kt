@@ -33,7 +33,11 @@ fun SettingsSheet(
     onDismiss: () -> Unit,
 ) {
     MaterialTheme(colorScheme = darkColorScheme()) {
-        ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        ModalBottomSheet(
+            onDismiss,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = Color(0xFF15181D),
+        ) {
             Column(
                 Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),

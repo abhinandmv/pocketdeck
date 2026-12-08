@@ -351,32 +351,32 @@ private fun NowPlayingCard(track: NowPlaying, artwork: ImageBitmap?, onControl: 
             delay(500)
         }
     }
-    val shape = RoundedCornerShape(28.dp)
+    val shape = RoundedCornerShape(22.dp)
     val white = Color.White
     Row(
-        modifier.width(440.dp).clip(shape)
+        modifier.width(320.dp).clip(shape)
             // Clear glass: a faint frosted fill and a bright edge, so the wallpaper shows through.
             .background(Brush.linearGradient(listOf(white.copy(alpha = 0.10f), white.copy(alpha = 0.03f))))
             .border(1.dp, Brush.linearGradient(listOf(white.copy(alpha = 0.45f), white.copy(alpha = 0.12f))), shape)
             .clickable(remember { MutableInteractionSource() }, indication = null) {}
-            .padding(14.dp),
+            .padding(start = 10.dp, top = 10.dp, bottom = 10.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(Modifier.size(112.dp).clip(RoundedCornerShape(18.dp)).background(white.copy(alpha = 0.1f))) {
+        Box(Modifier.size(68.dp).clip(RoundedCornerShape(14.dp)).background(white.copy(alpha = 0.1f))) {
             if (artwork != null) Image(artwork, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
         Column(Modifier.weight(1f)) {
-            Text(track.title, color = white, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(track.artist, color = white.copy(alpha = 0.75f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(track.title, color = white, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(track.artist, color = white.copy(alpha = 0.75f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val at = track.positionAt(now)
-            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(minutes(at), color = white.copy(alpha = 0.8f), fontSize = 12.sp)
-                Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(white.copy(alpha = 0.25f))) {
+            Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(minutes(at), color = white.copy(alpha = 0.8f), fontSize = 10.sp)
+                Box(Modifier.weight(1f).height(3.dp).clip(CircleShape).background(white.copy(alpha = 0.25f))) {
                     val done = if (track.durationMs > 0) at.toFloat() / track.durationMs else 0f
-                    Box(Modifier.fillMaxWidth(done).height(4.dp).background(white))
+                    Box(Modifier.fillMaxWidth(done).height(3.dp).background(white))
                 }
-                Text(minutes(track.durationMs), color = white.copy(alpha = 0.8f), fontSize = 12.sp)
+                Text(minutes(track.durationMs), color = white.copy(alpha = 0.8f), fontSize = 10.sp)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Control(Icons.shuffle, "Shuffle", on = track.shuffle) { onControl("shuffle") }
@@ -394,8 +394,9 @@ private fun Control(icon: ImageVector, label: String, on: Boolean = true, big: B
     Icon(
         icon,
         contentDescription = label,
-        tint = Color.White.copy(alpha = if (on) 1f else 0.45f),
-        modifier = Modifier.size(if (big) 48.dp else 40.dp).clip(CircleShape).clickable(onClick = onClick).padding(8.dp),
+        tint = Color.White.copy(alpha = if (on) 1f else 0.75f), // off: still easy to see, just dimmer
+        // Small, since the card is mostly for looks, but still at least 32 dp to tap.
+        modifier = Modifier.size(if (big) 38.dp else 32.dp).clip(CircleShape).clickable(onClick = onClick).padding(7.dp),
     )
 }
 
@@ -405,11 +406,23 @@ private fun minutes(ms: Long): String {
     return "%d:%02d".format(s / 60, s % 60)
 }
 
-/** Material's media icons, as paths (no icon library needed). */
-private object Icons {
+/** Material's media icons, as paths (no icon library needed), plus line icons for the Keys screen. */
+internal object Icons {
     private fun icon(name: String, path: String) = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
         .addPath(PathParser().parsePathString(path).toNodes(), fill = SolidColor(Color.White))
         .build()
+
+    private fun line(name: String, path: String) = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
+        .addPath(
+            PathParser().parsePathString(path).toNodes(),
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 1.8f,
+            strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round,
+        )
+        .build()
+
+    /** The ⚙ settings button: two sliders. */
+    val settings = line("settings", "M4,7h10M18,7h2M4,17h4M12,17h8M14,5v4M8,15v4")
 
     val play = icon("play", "M8,5v14l11,-7z")
     val pause = icon("pause", "M6,19h4V5H6v14zM14,5v14h4V5h-4z")

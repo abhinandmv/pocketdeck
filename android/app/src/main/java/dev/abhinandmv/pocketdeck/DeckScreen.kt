@@ -39,6 +39,24 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.border
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -124,16 +142,28 @@ fun DeckScreen(
             return@Box
         }
         Column(Modifier.fillMaxSize()) {
-            // A fixed-height bar above the grid, so status and buttons never cover a Key.
-            Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (connected == null) {
-                    Text(status, color = Color.White, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
-                    TextButton(onClick = onPair) { Text("Pair over Wi-Fi", color = Color.Gray, fontSize = 13.sp) }
-                } else {
-                    Spacer(Modifier.weight(1f))
-                    Text(if (connected == Link.USB) "USB" else "Wi-Fi", color = Color.Gray, fontSize = 11.sp)
+            // A fixed-height bar above the grid, so status and buttons never cover a Key:
+            // the Link on the left, the Page dots in the middle, settings on the right.
+            Box(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 20.dp)) {
+                Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
+                    if (connected == null) {
+                        Text(status, color = Color.White, fontSize = 13.sp, maxLines = 1)
+                        TextButton(onClick = onPair) { Text("Pair over Wi-Fi", color = Muted2, fontSize = 13.sp) }
+                    } else {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(Signal))
+                        Spacer(Modifier.width(7.dp))
+                        Text(if (connected == Link.USB) "USB" else "Wi-Fi", color = Muted2, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
-                SettingsButton(onSettings)
+                if (pages.size > 1) {
+                    Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        pages.indices.forEach { i ->
+                            val on = i == pager.currentPage
+                            Box(Modifier.height(6.dp).width(if (on) 18.dp else 6.dp).clip(CircleShape).background(if (on) Color(0xFFE8EAEE) else Color(0xFF3A404B)))
+                        }
+                    }
+                }
+                SettingsButton(onSettings, Modifier.align(Alignment.CenterEnd))
             }
             HorizontalPager(pager, Modifier.weight(1f).alpha(if (connected != null) 1f else 0.3f)) { index ->
                 PageGrid(pages[index], flashes, muted, playing) { key ->
@@ -146,23 +176,32 @@ fun DeckScreen(
     }
 }
 
-/** ⚙: opens display and Ambient settings. */
+/** Opens this phone's settings summary (and Wi-Fi pairing). */
 @Composable
 fun SettingsButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    TextButton(onClick = onClick, modifier = modifier.semantics { contentDescription = "Settings" }) {
-        Text("⚙", color = Color.Gray, fontSize = 20.sp)
-    }
+    Box(
+        modifier.size(40.dp).clip(CircleShape).clickable(onClick = onClick).semantics { contentDescription = "Settings" },
+        contentAlignment = Alignment.Center,
+    ) { Icon(Icons.settings, contentDescription = null, tint = Muted2, modifier = Modifier.size(20.dp)) }
 }
+
+private val Signal = Color(0xFF3DDC84)
+private val Muted2 = Color(0xFF9AA1AD)
 
 @Composable
 private fun PageGrid(page: DeckPage, flashes: Map<String, Color>, muted: Muted, playing: Boolean, onTap: (DeckKey) -> Unit) {
-    Column(Modifier.fillMaxSize().padding(8.dp)) {
+    Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, bottom = 12.dp)) {
         for (row in 0 until page.rows) {
             Row(Modifier.weight(1f)) {
                 for (col in 0 until page.cols) {
                     val key = page.keys.firstOrNull { it.row == row && it.col == col }
                     Box(Modifier.weight(1f).fillMaxSize().padding(6.dp)) {
-                        if (key != null) KeyTile(key, flashes[key.id], muted, playing) { onTap(key) }
+                        if (key != null) {
+                            KeyTile(key, flashes[key.id], muted, playing) { onTap(key) }
+                        } else {
+                            // An empty slot, set into the panel.
+                            Box(Modifier.fillMaxSize().clip(KeyShape).background(Color(0xFF0B0D10)).border(1.dp, Color(0xFF171A20), KeyShape))
+                        }
                     }
                 }
             }
@@ -188,6 +227,17 @@ private fun ToggleIcon(toggle: String, isMuted: Boolean) {
     }
 }
 
+private val KeyShape = RoundedCornerShape(18.dp)
+
+/** How far a Key stands up; pressed, its top sinks almost all the way into its edge. */
+private val KeyDepth = 6.dp
+
+/** This colour moved [t] of the way to [to]: a Key's lit top (towards white) and shaded edge (towards black). */
+private fun Color.mix(to: Color, t: Float) = Color(red + (to.red - red) * t, green + (to.green - green) * t, blue + (to.blue - blue) * t, alpha)
+
+/** A near-black Key would vanish into the black panel: lift it to graphite so it still reads as a key. */
+private fun keyFace(color: Color) = if (color.luminance() < 0.03f) color.mix(Color(0xFF2A2F38), 0.85f) else color
+
 @Composable
 private fun KeyTile(key: DeckKey, flash: Color?, muted: Muted, playing: Boolean, onTap: () -> Unit) {
     val isMuted = when (key.toggle) {
@@ -195,15 +245,38 @@ private fun KeyTile(key: DeckKey, flash: Color?, muted: Muted, playing: Boolean,
         "speaker" -> muted.speaker
         else -> false
     }
-    Box(
-        Modifier
-            .fillMaxSize()
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (isMuted) MutedRed else key.color)
-            .clickable(onClick = onTap)
-            .semantics { contentDescription = key.label.ifEmpty { key.icon } },
-        contentAlignment = Alignment.Center,
-    ) {
+    val base = keyFace(if (isMuted) MutedRed else key.color)
+    val touch = remember { MutableInteractionSource() }
+    val pressed by touch.collectIsPressedAsState()
+    // Quick enough to feel instant (40 ms), slow enough to read as a press.
+    val sink by animateDpAsState(if (pressed) KeyDepth - 1.dp else 0.dp, tween(40), label = "sink")
+    val lit by animateFloatAsState(if (pressed) 1f else 0f, tween(40), label = "lit")
+    Box(Modifier.fillMaxSize()) {
+        // The Key's side: a darker block under the top, visible as its bottom edge.
+        Box(
+            Modifier.fillMaxSize().padding(top = KeyDepth)
+                .shadow(8.dp, KeyShape, ambientColor = Color.Black, spotColor = Color.Black)
+                .clip(KeyShape).background(base.mix(Color.Black, 0.5f)),
+        )
+        // The top face: lit from above, sinking into the side when pressed.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(bottom = KeyDepth)
+                .offset(y = sink)
+                .clip(KeyShape)
+                .background(Brush.verticalGradient(listOf(base.mix(Color.White, 0.16f), base, base.mix(Color.Black, 0.14f))))
+                .drawWithContent {
+                    drawContent()
+                    // A thin highlight along the top edge, and a glow while pressed.
+                    drawLine(Color.White.copy(alpha = 0.28f), Offset(size.height * 0.12f, 1.dp.toPx()), Offset(size.width - size.height * 0.12f, 1.dp.toPx()), 1.5.dp.toPx())
+                    if (lit > 0f) drawRect(Color.White.copy(alpha = 0.16f * lit))
+                }
+                .border(2.dp, Color.White.copy(alpha = 0.55f * lit), KeyShape)
+                .clickable(touch, indication = null, onClick = onTap)
+                .semantics { contentDescription = key.label.ifEmpty { key.icon } },
+            contentAlignment = Alignment.Center,
+        ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             if (key.toggle == "playpause" && key.image == null) {
                 // Live: ⏸ while music plays (press to pause), ▶ otherwise. A Key's own picture stays.
@@ -216,9 +289,10 @@ private fun KeyTile(key: DeckKey, flash: Color?, muted: Muted, playing: Boolean,
                 Text(key.icon, fontSize = 34.sp)
             }
             if (key.label.isNotEmpty()) {
-                Text(key.label, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(key.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (flash != null) Box(Modifier.fillMaxSize().background(flash.copy(alpha = 0.55f)))
+        }
     }
 }
