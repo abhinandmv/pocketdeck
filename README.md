@@ -42,6 +42,8 @@ irm https://raw.githubusercontent.com/abhinandmv/pocketdeck/main/install.ps1 | i
 
 It downloads the latest release, checks every file against its published checksum, installs and opens PocketDeck, asks whether it should start when you log in, and installs the phone app over USB. Running it again updates or repairs PocketDeck and keeps your settings, phones, Keys and Media library. After that, both apps update themselves.
 
+> **Tested on macOS and Android only.** The Windows and Linux apps and the Windows installer are built with every release but haven't been tried on real machines yet. If you use them, please [open an issue](https://github.com/abhinandmv/pocketdeck/issues) with what works and what doesn't.
+
 ### Or download the files yourself
 
 From the [Releases page](https://github.com/abhinandmv/pocketdeck/releases/latest):
@@ -134,7 +136,13 @@ A phone with a release build installed has to uninstall it before installing a d
 
 ## Contributing
 
-Read [CONTEXT.md](CONTEXT.md) for the vocabulary and [docs/adr/](docs/adr/) for decisions that shouldn't be undone without discussion. Open an issue before large changes.
+Contributions are welcome as pull requests:
+
+1. Fork the repository and make your change on a branch in your fork.
+2. Open a pull request against `main`, saying what it changes and how you tested it.
+3. The maintainer reviews every pull request. Once it's approved, the maintainer merges it; pull requests aren't merged any other way.
+
+Read [CONTEXT.md](CONTEXT.md) for the vocabulary and [docs/adr/](docs/adr/) for decisions that shouldn't be undone without discussion. Open an issue before large changes, so the approach can be agreed first.
 
 ### Publishing a version
 
