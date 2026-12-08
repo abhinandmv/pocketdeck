@@ -142,10 +142,16 @@ object AmbientMedia {
             }
             kept++
         }
+        install(context, incoming)
+        kept
+    }
+
+    /** Swaps a complete, checked set in for the current one (from the phone's picker or the PC). */
+    @Synchronized
+    fun install(context: Context, ready: File) {
         val current = dir(context)
         current.deleteRecursively()
-        check(incoming.renameTo(current)) { "Couldn't save the media." }
-        kept
+        check(ready.renameTo(current)) { "Couldn't save the media." }
     }
 
     fun clear(context: Context) {

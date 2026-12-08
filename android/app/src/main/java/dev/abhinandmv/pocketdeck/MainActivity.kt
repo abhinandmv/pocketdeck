@@ -48,7 +48,9 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
     private val flashes = mutableStateMapOf<String, Color>()
     private val muted = mutableStateOf(Muted())
     private val main = Handler(Looper.getMainLooper())
-    private val link by lazy { AgentLink(pairing, Finder(this), this) }
+    private val link by lazy {
+        AgentLink(pairing, Finder(this), this, MediaReceiver(java.io.File(filesDir, "ambient-receiving")))
+    }
     private val ambient by lazy { mutableStateOf(AmbientSettings.load(this)) }
     private val media by lazy { mutableStateOf(AmbientMedia.list(this)) }
     private val copying = mutableStateOf<String?>(null)
@@ -158,6 +160,11 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
         // shortcut: with images the layout can be a few hundred KB, which SharedPreferences copes with
         // but isn't meant for; move it to a file if layouts grow (many Pages of images).
         prefs.edit().putString("pages", json).apply()
+    }
+
+    override fun mediaReceived(ready: java.io.File) {
+        AmbientMedia.install(this, ready)
+        main.post { media.value = AmbientMedia.list(this) }
     }
 
     override fun muted(muted: Muted) {

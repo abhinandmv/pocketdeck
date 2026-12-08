@@ -22,6 +22,7 @@ use tokio_tungstenite::tungstenite::{
 use crate::{
     actions,
     agent::{Agent, Link, random_hex},
+    media::{self, Links},
     pages::Pages,
     system::Muted,
 };
@@ -120,22 +121,46 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(stream: S, link: Link, app: A
         }
     }
 
+    // Anything else that needs this socket (media transfers) queues here. Short, so a big
+    // transfer waits for the socket instead of piling up in memory.
+    let (out_tx, mut outgoing) = mpsc::channel::<Message>(4);
+    app.state::<Links>()
+        .lock()
+        .unwrap()
+        .insert(deck_id.clone(), out_tx.clone());
+
     let conn = crate::Conn {
         deck: deck_id.clone(),
         link,
     };
     crate::update(&app, |s| s.connected.push(conn.clone()));
+    // The Deck pings every 5 s; 15 s without hearing from it means the Link is gone. A deadline
+    // only the Deck moves, so a busy outgoing transfer can't keep a dead Link open.
+    let quiet = tokio::time::sleep(Duration::from_secs(15));
+    tokio::pin!(quiet);
     loop {
         tokio::select! {
-            // The Deck pings every 5 s; 15 s of silence means the Link is gone.
-            msg = timeout(Duration::from_secs(15), ws.next()) => {
-                let Ok(Some(Ok(msg))) = msg else { break };
+            () = &mut quiet => break,
+            msg = ws.next() => {
+                let Some(Ok(msg)) = msg else { break };
+                quiet.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(15));
                 let wifi_off = link == Link::Wifi && !crate::wifi_on(&app);
                 if msg.is_close() || wifi_off || !agent.is_paired(&deck_id) {
                     break;
                 }
-                if let Some(key_id) = msg.to_text().ok().and_then(press_of) {
+                let Ok(text) = msg.to_text() else { continue };
+                if let Some(key_id) = press_of(text) {
                     tauri::async_runtime::spawn(press(app.clone(), pages.clone(), key_id, results_tx.clone()));
+                } else if let Ok(msg) = serde_json::from_str::<Value>(text) {
+                    if msg["type"] == "mediaDone" {
+                        media::done(&app, &msg);
+                    }
+                }
+            }
+            Some(out) = outgoing.recv() => {
+                // A stalled socket fails the send rather than hanging the loop.
+                if !matches!(timeout(Duration::from_secs(30), ws.send(out)).await, Ok(Ok(()))) {
+                    break;
                 }
             }
             // Lagging behind just means several saves happened; the current Pages cover them all.
@@ -160,6 +185,17 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(stream: S, link: Link, app: A
         }
     }
     let _ = ws.close(None).await;
+    {
+        // Only our own entry: a newer connection for this Deck may already have replaced it.
+        let state = app.state::<Links>();
+        let mut links = state.lock().unwrap();
+        if links
+            .get(&deck_id)
+            .is_some_and(|tx| tx.same_channel(&out_tx))
+        {
+            links.remove(&deck_id);
+        }
+    }
     crate::update(&app, |s| {
         if let Some(i) = s.connected.iter().position(|c| *c == conn) {
             s.connected.remove(i);

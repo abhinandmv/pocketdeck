@@ -9,6 +9,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.security.cert.CertificateException
@@ -25,6 +26,7 @@ class AgentLink(
     private val pairing: Pairing,
     private val finder: Finder,
     private val events: Events,
+    private val media: MediaReceiver,
 ) {
     interface Events {
         /** [connected] is the Link in use, or null while not connected. */
@@ -32,6 +34,9 @@ class AgentLink(
         fun pages(json: String)
         fun result(keyId: String, ok: Boolean)
         fun muted(muted: Muted)
+
+        /** A verified media set from the Agent is waiting in [ready]; swap it in. Off the main thread. */
+        fun mediaReceived(ready: java.io.File)
     }
 
     // Pings make a pulled cable or a lost Wi-Fi show up as a failure within seconds.
@@ -87,9 +92,24 @@ class AgentLink(
             request = Request.Builder().url("wss://${pairing.host}:${pairing.wifiPort}").build()
         }
         socket = http.newWebSocket(request, object : WebSocketListener() {
-            override fun onMessage(webSocket: WebSocket, text: String) = onMain(webSocket) { receive(webSocket, link, text) }
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = onMain(webSocket) { ended(link) }
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = onMain(webSocket) { ended(link) }
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if (text.contains("\"media")) receiveMedia(webSocket, text) else onMain(webSocket) { receive(webSocket, link, text) }
+            }
+
+            // Media pieces are written here on OkHttp's reader thread, so disk work never blocks the UI.
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                if (socket === webSocket) media.chunk(bytes.toByteArray())
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                media.abort()
+                onMain(webSocket) { ended(link) }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                media.abort()
+                onMain(webSocket) { ended(link) }
+            }
         })
     }
 
@@ -115,6 +135,31 @@ class AgentLink(
             }
             "result" -> events.result(msg.optString("keyId"), msg.optBoolean("ok"))
             "state" -> msg.optJSONObject("muted")?.let { events.muted(Muted(it.optBoolean("mic"), it.optBoolean("speaker"))) }
+        }
+    }
+
+    /** `mediaBegin` / `mediaEnd` from the Agent, on the reader thread (in order with the pieces). */
+    private fun receiveMedia(webSocket: WebSocket, text: String) {
+        if (socket !== webSocket) return
+        val msg = runCatching { JSONObject(text) }.getOrNull() ?: return
+        val transfer = msg.optString("transfer")
+        when (msg.optString("type")) {
+            "mediaBegin" -> {
+                val list = msg.optJSONArray("files")
+                val files = (0 until (list?.length() ?: 0)).map { i ->
+                    val f = list!!.getJSONObject(i)
+                    MediaReceiver.Expected(f.optString("ext").lowercase(), f.optLong("size", -1), f.optString("sha256"))
+                }
+                media.begin(transfer, files)
+            }
+            "mediaEnd" -> {
+                val reply = JSONObject().put("type", "mediaDone").put("transfer", transfer)
+                media.end(transfer)
+                    .mapCatching { ready -> events.mediaReceived(ready) }
+                    .onSuccess { reply.put("ok", true) }
+                    .onFailure { reply.put("ok", false).put("error", it.message ?: "Couldn't save the media.") }
+                webSocket.send(reply.toString())
+            }
         }
     }
 

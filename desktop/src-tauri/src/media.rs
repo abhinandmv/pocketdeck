@@ -1,0 +1,227 @@
+//! Sending Ambient media to one Deck. The files go as 256 KiB binary pieces, in order, framed by
+//! `mediaBegin` (names nothing on the phone: just each file's type, size and SHA-256) and
+//! `mediaEnd`; the Deck answers `mediaDone`. See docs/protocol.md.
+
+use std::{
+    collections::HashMap,
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::Duration,
+};
+
+use serde::Serialize;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use tauri::{AppHandle, Manager};
+use tokio::{
+    io::AsyncReadExt,
+    sync::{mpsc, oneshot},
+    time::timeout,
+};
+use tokio_tungstenite::tungstenite::Message;
+
+use crate::agent::random_hex;
+
+/// The same cap the phone applies to media picked on the phone.
+pub const MAX_FILE_BYTES: u64 = 500 * 1024 * 1024;
+pub const MAX_FILES: usize = 50;
+const CHUNK: usize = 256 * 1024;
+const IMAGES: [&str; 8] = ["jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp"];
+const VIDEOS: [&str; 6] = ["mp4", "webm", "mkv", "3gp", "mov", "m4v"];
+
+/// Where to queue messages for each connected Deck's socket (by Deck ID). Kept by deck.rs.
+pub type Links = Mutex<HashMap<String, mpsc::Sender<Message>>>;
+/// Transfers waiting for the Deck's `mediaDone`, by transfer ID.
+pub type Pending = Mutex<HashMap<String, oneshot::Sender<Result<(), String>>>>;
+
+#[derive(Debug, Serialize)]
+pub struct MediaFile {
+    #[serde(skip)]
+    path: PathBuf,
+    /// Lower-case extension; the phone names files itself and only takes known extensions.
+    pub ext: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+/// Checks the picked files and works out their checksums (reads every byte: run off the runtime).
+pub fn plan(paths: &[PathBuf]) -> Result<Vec<MediaFile>, String> {
+    if paths.is_empty() {
+        return Err("Choose at least one picture or video.".into());
+    }
+    if paths.len() > MAX_FILES {
+        return Err(format!("Send at most {MAX_FILES} files at a time."));
+    }
+    paths.iter().map(|p| describe(p)).collect()
+}
+
+fn describe(path: &Path) -> Result<MediaFile, String> {
+    let name = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if !IMAGES.contains(&ext.as_str()) && !VIDEOS.contains(&ext.as_str()) {
+        return Err(format!(
+            "\"{name}\" isn't a picture or video the phone can show."
+        ));
+    }
+    let size = std::fs::metadata(path)
+        .ok()
+        .filter(|m| m.is_file())
+        .ok_or_else(|| format!("Couldn't read \"{name}\"."))?
+        .len();
+    if size > MAX_FILE_BYTES {
+        return Err(format!("\"{name}\" is bigger than 500 MB."));
+    }
+    let mut file = File::open(path).map_err(|e| format!("Couldn't read \"{name}\": {e}"))?;
+    let mut hash = Sha256::new();
+    let mut buf = vec![0u8; CHUNK];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("Couldn't read \"{name}\": {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buf[..n]);
+    }
+    Ok(MediaFile {
+        path: path.to_path_buf(),
+        ext,
+        size,
+        sha256: hex::encode(hash.finalize()),
+    })
+}
+
+/// Sends `paths` as the Ambient media of Deck `deck_id`, replacing what it has. Resolves once the
+/// phone has checked and swapped them in.
+pub async fn send(app: &AppHandle, deck_id: &str, paths: Vec<PathBuf>) -> Result<usize, String> {
+    let files = tauri::async_runtime::spawn_blocking(move || plan(&paths))
+        .await
+        .map_err(|e| e.to_string())??;
+    let link = app.state::<Links>().lock().unwrap().get(deck_id).cloned();
+    let link = link.ok_or("That phone isn't connected.")?;
+    let transfer = random_hex(8);
+    let (done_tx, done_rx) = oneshot::channel();
+    app.state::<Pending>()
+        .lock()
+        .unwrap()
+        .insert(transfer.clone(), done_tx);
+
+    let gone = |_| "The phone disconnected during the transfer.".to_string();
+    let result = async {
+        let begin = json!({ "type": "mediaBegin", "transfer": transfer, "files": files });
+        link.send(Message::text(begin.to_string()))
+            .await
+            .map_err(gone)?;
+        let mut buf = vec![0u8; CHUNK];
+        for f in &files {
+            let mut file = tokio::fs::File::open(&f.path)
+                .await
+                .map_err(|e| e.to_string())?;
+            loop {
+                let n = file.read(&mut buf).await.map_err(|e| e.to_string())?;
+                if n == 0 {
+                    break;
+                }
+                // The channel is short, so this waits for the socket: one file never sits in memory.
+                link.send(Message::binary(buf[..n].to_vec()))
+                    .await
+                    .map_err(gone)?;
+            }
+        }
+        let end = json!({ "type": "mediaEnd", "transfer": transfer });
+        link.send(Message::text(end.to_string()))
+            .await
+            .map_err(gone)?;
+        match timeout(Duration::from_secs(60), done_rx).await {
+            Ok(Ok(done)) => done,
+            Ok(Err(_)) => Err("The phone disconnected during the transfer.".into()),
+            Err(_) => Err("The phone didn't confirm the media.".into()),
+        }
+    }
+    .await;
+    app.state::<Pending>().lock().unwrap().remove(&transfer);
+    result.map(|()| files.len())
+}
+
+/// Handles a Deck's `mediaDone {transfer, ok, error?}`; anything else is ignored.
+pub fn done(app: &AppHandle, msg: &serde_json::Value) {
+    let Some(transfer) = msg["transfer"].as_str() else {
+        return;
+    };
+    let Some(waiting) = app.state::<Pending>().lock().unwrap().remove(transfer) else {
+        return;
+    };
+    let result = if msg["ok"].as_bool() == Some(true) {
+        Ok(())
+    } else {
+        // Shown in the Agent window only; trimmed because it comes from the phone.
+        let error = msg["error"]
+            .as_str()
+            .unwrap_or("The phone refused the media.");
+        Err(error
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(200)
+            .collect())
+    };
+    let _ = waiting.send(result);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str, bytes: &[u8]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("pocketdeck-media-{}", random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn plans_pictures_and_videos_with_checksums() {
+        let files = plan(&[temp("a.PNG", b"abc"), temp("b.mp4", b"")]).unwrap();
+        assert_eq!(files[0].ext, "png");
+        assert_eq!(files[0].size, 3);
+        // SHA-256 of "abc"
+        assert_eq!(
+            files[0].sha256,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(files[1].ext, "mp4");
+        let json = serde_json::to_value(&files[0]).unwrap();
+        assert!(
+            json.get("path").is_none(),
+            "paths on this computer never go to the phone"
+        );
+    }
+
+    #[test]
+    fn refuses_what_the_phone_cant_show() {
+        assert!(plan(&[]).is_err());
+        assert!(
+            plan(&[temp("notes.txt", b"hi")])
+                .unwrap_err()
+                .contains("isn't a picture")
+        );
+        assert!(plan(&[temp("noext", b"hi")]).is_err());
+        assert!(
+            plan(&[PathBuf::from("/nope/missing.png")])
+                .unwrap_err()
+                .contains("Couldn't read")
+        );
+        let many: Vec<PathBuf> = (0..=MAX_FILES)
+            .map(|i| PathBuf::from(format!("{i}.png")))
+            .collect();
+        assert!(plan(&many).unwrap_err().contains("at most"));
+    }
+}

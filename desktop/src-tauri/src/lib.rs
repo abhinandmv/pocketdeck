@@ -3,6 +3,7 @@ mod adb;
 mod agent;
 mod deck;
 mod icons;
+mod media;
 mod pages;
 mod system;
 mod wifi;
@@ -167,6 +168,12 @@ async fn site_icon(url: String) -> Result<String, String> {
         .map_err(|e| e.to_string())?
 }
 
+/// Sends pictures and videos to one phone as its Ambient media (replacing what it has).
+#[tauri::command]
+async fn send_media(app: AppHandle, deck_id: String, paths: Vec<String>) -> Result<usize, String> {
+    media::send(&app, &deck_id, paths.into_iter().map(Into::into).collect()).await
+}
+
 #[tauri::command]
 fn forget(app: AppHandle, agent: tauri::State<Arc<Agent>>, deck_id: String) {
     agent.forget(&deck_id); // its open connection closes at its next ping
@@ -191,6 +198,8 @@ pub fn run() {
         .manage(Mutex::new(None::<wifi::Running>))
         .manage(broadcast::channel::<()>(4).0)
         .manage(watch::channel(None::<Muted>).0)
+        .manage(media::Links::default())
+        .manage(media::Pending::default())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let agent = Arc::new(Agent::load(dir.clone()));
@@ -216,7 +225,8 @@ pub fn run() {
             get_pages,
             save_pages,
             app_icon,
-            site_icon
+            site_icon,
+            send_media
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

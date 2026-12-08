@@ -2,6 +2,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import PagesEditor from "$lib/PagesEditor.svelte";
+  import { open } from "@tauri-apps/plugin-dialog";
 
   type Link = "usb" | "wifi";
   type Status = {
@@ -32,6 +33,26 @@
   function linkOf(id: string): Link | undefined {
     const links = status?.connected.filter((c) => c.deck === id).map((c) => c.link) ?? [];
     return links.includes("usb") ? "usb" : links[0];
+  }
+
+  /** Per phone: what's happening with its Ambient media, shown on its row. */
+  let mediaNote = $state<Record<string, { text: string; error?: boolean }>>({});
+
+  async function sendMedia(deckId: string) {
+    const picked = await open({
+      multiple: true,
+      directory: false,
+      filters: [{ name: "Pictures and videos", extensions: ["jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp", "mp4", "webm", "mkv", "3gp", "mov", "m4v"] }],
+    });
+    const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
+    if (!paths.length) return;
+    mediaNote[deckId] = { text: `Sending ${paths.length}…` };
+    try {
+      const sent = await invoke<number>("send_media", { deckId, paths });
+      mediaNote[deckId] = { text: `Sent ${sent}: now the phone's Ambient media` };
+    } catch (e) {
+      mediaNote[deckId] = { text: String(e), error: true };
+    }
   }
 
   async function toggleWifi() {
@@ -69,8 +90,14 @@
             <span class="dot" class:on={link}></span>
             <span class="name">{deck.name}</span>
             <span class="muted">{link === "usb" ? "Connected over USB" : link === "wifi" ? "Connected over Wi-Fi" : "Not connected"}</span>
+            {#if link}
+              <button onclick={() => sendMedia(deck.id)} disabled={mediaNote[deck.id]?.text.startsWith("Sending")}>Send Ambient media…</button>
+            {/if}
             <button onclick={() => invoke("forget", { deckId: deck.id })}>Forget</button>
           </li>
+          {#if mediaNote[deck.id]}
+            <li class="note" class:error={mediaNote[deck.id].error}>{mediaNote[deck.id].text}</li>
+          {/if}
         {/each}
       </ul>
       {#if status.phones.length}
@@ -139,8 +166,13 @@
   :global(.muted) {
     color: #9a9a9a;
   }
-  li button {
+  li button:first-of-type {
     margin-left: auto;
+  }
+  li.note {
+    padding: 0 0 0.4rem 1.2rem;
+    font-size: 0.85rem;
+    color: #9a9a9a;
   }
   .dot {
     width: 0.6rem;

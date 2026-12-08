@@ -1,0 +1,63 @@
+package dev.abhinandmv.pocketdeck
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.security.MessageDigest
+
+class MediaReceiverTest {
+    private val dir: File = Files.createTempDirectory("pocketdeck").toFile()
+    private val incoming = File(dir, "incoming")
+
+    private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).toHex()
+    private fun expect(ext: String, bytes: ByteArray) = MediaReceiver.Expected(ext, bytes.size.toLong(), sha(bytes))
+
+    @Test
+    fun receivesFilesInPiecesAndInOrder() {
+        val picture = ByteArray(700) { it.toByte() }
+        val video = "not really a video".toByteArray()
+        val r = MediaReceiver(incoming)
+        r.begin("t1", listOf(expect("png", picture), expect("mp4", ByteArray(0)), expect("mp4", video)))
+        picture.toList().chunked(256).forEach { r.chunk(it.toByteArray()) }
+        r.chunk(video)
+        val done = r.end("t1").getOrThrow()
+        assertEquals(listOf("000.png", "001.mp4", "002.mp4"), done.list()!!.sorted())
+        assertTrue(File(done, "000.png").readBytes().contentEquals(picture))
+    }
+
+    @Test
+    fun refusesDamagedOrOversizedData() {
+        val bytes = "hello".toByteArray()
+        val damaged = MediaReceiver(incoming)
+        damaged.begin("t", listOf(expect("png", bytes)))
+        damaged.chunk("HELLO".toByteArray())
+        assertTrue(damaged.end("t").isFailure)
+        assertFalse("nothing left behind", incoming.exists())
+
+        val tooMuch = MediaReceiver(incoming)
+        tooMuch.begin("t", listOf(expect("png", bytes)))
+        tooMuch.chunk("hello!".toByteArray())
+        assertNotNull(tooMuch.error)
+        assertTrue(tooMuch.end("t").isFailure)
+
+        val short = MediaReceiver(incoming)
+        short.begin("t", listOf(expect("png", bytes)))
+        short.chunk("hel".toByteArray())
+        assertTrue("a missing piece fails", short.end("t").isFailure)
+    }
+
+    @Test
+    fun refusesWhatItCantShow() {
+        val ok = expect("png", ByteArray(1))
+        assertNotNull(MediaReceiver.check(emptyList()))
+        assertNotNull(MediaReceiver.check(listOf(ok.copy(ext = "exe"))))
+        assertNotNull(MediaReceiver.check(listOf(ok.copy(size = MediaReceiver.MAX_FILE_BYTES + 1))))
+        assertNotNull(MediaReceiver.check(listOf(ok.copy(sha256 = "nope"))))
+        assertEquals(null, MediaReceiver.check(listOf(ok)))
+        assertTrue(MediaReceiver(incoming).end("never-begun").isFailure)
+    }
+}
