@@ -1,0 +1,18 @@
+.DS_Store
+*.profraw
+
+# desktop (Tauri + Svelte)
+node_modules/
+desktop/build/
+desktop/.svelte-kit/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+
+# android
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.iml

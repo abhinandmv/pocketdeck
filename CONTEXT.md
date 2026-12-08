@@ -1,0 +1,49 @@
+# PocketDeck
+
+An old Android phone turned into a touch panel of programmable buttons for a computer, or into a decorative ambient display.
+
+## Devices
+
+**Deck**:
+An Android phone running the phone app, paired with an Agent.
+_Avoid_: Client, phone app, stream deck
+
+**Agent**:
+The desktop app on the computer that holds the configuration and carries out Actions.
+_Avoid_: Server, host, daemon, desktop client
+
+**Pairing**:
+The one-time trust established between a Deck and an Agent, over USB or by scanning a QR code over Wi-Fi.
+_Avoid_: Login, registration
+
+**Link**:
+The current path between a paired Deck and its Agent: USB or Wi-Fi. USB is preferred when both are available.
+_Avoid_: Connection type, transport, channel
+
+## Layout
+
+**Page**:
+One grid of Keys, with its own number of rows and columns.
+_Avoid_: Screen, profile, layout
+
+**Key**:
+One cell on a Page, showing a label, an icon and a colour, that triggers an Action when pressed.
+_Avoid_: Button, tile, shortcut
+
+**Action**:
+What the Agent does when a Key is pressed: send a hotkey, launch an app, open a URL or run a shell command.
+_Avoid_: Command, macro, shortcut
+
+## Display modes
+
+**Deck mode**:
+The Deck shows the current Page's Keys.
+_Avoid_: Control mode, button mode
+
+**Ambient mode**:
+The Deck shows full-screen decorative media (a video loop, GIF or image) instead of Keys.
+_Avoid_: Live wallpaper, screensaver, idle mode
+
+**Ambient media**:
+A video, GIF or image stored on the Deck for Ambient mode to show.
+_Avoid_: Wallpaper, background
