@@ -26,8 +26,16 @@ pub fn autostart_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     builder.build()
 }
 
+/// macOS: in the Dock only while the window is open; closed, PocketDeck lives in the menu bar.
+fn dock(app: &AppHandle, visible: bool) {
+    #[cfg(target_os = "macos")]
+    let _ = app.set_dock_visibility(visible);
+    let _ = (app, visible);
+}
+
 /// Shows (and focuses) the main window.
 pub fn show(app: &AppHandle) {
+    dock(app, true);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
@@ -70,14 +78,18 @@ pub fn setup(app: &AppHandle, data_dir: &Path) -> tauri::Result<()> {
 
     if let Some(window) = app.get_webview_window("main") {
         let hide = window.clone();
+        let handle = app.clone();
         window.on_window_event(move |event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 // Phones stay connected; Quit is in the tray.
                 api.prevent_close();
                 let _ = hide.hide();
+                dock(&handle, false);
             }
         });
-        if !std::env::args().any(|a| a == HIDDEN) {
+        if std::env::args().any(|a| a == HIDDEN) {
+            dock(app, false);
+        } else {
             let _ = window.show();
         }
     }
