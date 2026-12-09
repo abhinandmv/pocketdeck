@@ -10,6 +10,8 @@
   import PhonePage from "$lib/PhonePage.svelte";
   import SettingsPage from "$lib/SettingsPage.svelte";
   import AmbientPage from "$lib/AmbientPage.svelte";
+  import PermissionGuide from "$lib/PermissionGuide.svelte";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
   import { linkOf, linkText, PERMISSION_TEXT, phoneUpdate, type Status } from "$lib/status";
 
   type View =
@@ -29,7 +31,11 @@
     { page: "settings", label: "Settings", d: "M4 7h10M18 7h2M4 17h4M12 17h8M14 5v4M8 15v4" },
   ] as const;
 
+  /** This page also runs in the floating guide card's window (permissions.rs), as just the card. */
+  const isGuide = getCurrentWindow().label === "guide";
   let status = $state<Status | null>(null);
+  /** Start over takes a moment before PocketDeck restarts: one click is enough. */
+  let startingOver = $state(false);
   let view = $state<View>({ page: "phones" });
 
   $effect(() => {
@@ -47,6 +53,9 @@
   const pinned = $derived(status?.paired.find((d) => status && linkOf(status, d.id)) ?? status?.paired[0]);
 </script>
 
+{#if isGuide}
+  <PermissionGuide />
+{:else}
 {#if status?.permissions.problem}
   {@const text = PERMISSION_TEXT[status.permissions.problem]}
   <div class="scrim">
@@ -55,7 +64,9 @@
       <p>PocketDeck was updated, and macOS still remembers the old version, so it won't let PocketDeck {text.for}, even if System Settings shows it switched on.</p>
       <p class="muted"><b>Start over</b> clears the old permission. macOS then asks you to allow it once more.</p>
       <div class="dialog-buttons">
-        <button class="primary" onclick={() => invoke("start_over_permissions")}>Start over</button>
+        <button class="primary" disabled={startingOver} onclick={() => ((startingOver = true), invoke("start_over_permissions").catch(() => (startingOver = false)))}>
+          {startingOver ? "Starting over…" : "Start over"}
+        </button>
         <button onclick={() => invoke("dismiss_permission")}>Not now</button>
       </div>
     </div>
@@ -114,6 +125,8 @@
     {/if}
   </main>
 </div>
+
+{/if}
 
 <style>
   /* The redesign's tokens: graphite surfaces, one green accent, Space Grotesk headings, Inter text. */

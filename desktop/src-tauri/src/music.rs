@@ -64,6 +64,11 @@ pub async fn watch(app: AppHandle) {
             .connected
             .is_empty()
         {
+            // Right after Start over, Accessibility is asked for first; one prompt at a time.
+            if crate::permissions::automation_on_hold() {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                continue;
+            }
             let before = app.state::<Watch>().borrow().clone();
             let now = tauri::async_runtime::spawn_blocking(move || {
                 let (track, allowed) = read();

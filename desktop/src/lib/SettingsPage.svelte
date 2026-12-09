@@ -34,6 +34,8 @@
   }
 
   const updates = $derived(status.updates);
+  /** Start over takes a moment before PocketDeck restarts: one click is enough. */
+  let startingOver = $state(false);
   let checkedNow = $state(false);
 
   async function checkNow() {
@@ -107,7 +109,9 @@
       <b>Start over</b> clears PocketDeck's old Accessibility and Automation permissions so you can allow them once more.
     </p>
     <div class="row">
-      <button onclick={() => invoke("start_over_permissions")}>Start over</button>
+      <button disabled={startingOver} onclick={() => ((startingOver = true), invoke("start_over_permissions").catch(() => (startingOver = false)))}>
+        {startingOver ? "Starting over…" : "Start over"}
+      </button>
     </div>
   </section>
 {/if}

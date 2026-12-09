@@ -1,11 +1,15 @@
 //! The macOS privacy permissions PocketDeck needs: Accessibility (hotkey Keys) and Automation
-//! (asking Spotify or Music what's playing). After an update macOS can keep a stale entry: System
-//! Settings shows PocketDeck switched on, yet the new copy isn't allowed, and switching it on again
-//! does nothing. **Start over** clears PocketDeck's entries so macOS asks afresh, with its own prompt.
+//! (asking Spotify or Music what's playing).
 //!
-//! The popup offering it shows only in that case: a permission that worked in an older version
-//! fails now. A file per permission in the app data folder holds the version it last worked in.
-//! Anything else (never allowed yet) is left to macOS's own prompt.
+//! The entry macOS keeps is bound to the app's code signature, so after an update signed
+//! differently PocketDeck finds the switch on and the permission gone; nothing short of removing the
+//! entry makes macOS ask afresh. **Start over** does that with `tccutil` (for this app's own entry,
+//! no password) and asks again; a small floating guide card then keeps the user company on the trip
+//! to System Settings and notices the grant by itself.
+//!
+//! The popup offering Start over shows only when a permission that worked in an older version fails
+//! now: a file per permission in the app data folder holds the version it last worked in. Anything
+//! else (never allowed yet) is left to macOS's own prompt.
 
 use std::{
     process::Command,
@@ -14,10 +18,12 @@ use std::{
 };
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub const ACCESSIBILITY: &str = "accessibility";
 pub const AUTOMATION: &str = "automation";
+/// The floating guide card's window.
+const GUIDE: &str = "guide";
 
 /// What the window shows (part of `Status`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -26,6 +32,14 @@ pub struct Permissions {
     pub problem: Option<String>,
     /// Whether Accessibility is allowed right now (None where there's no such thing).
     pub accessibility: Option<bool>,
+}
+
+/// While the Allow Accessibility again popup or the guide card is up: the music check waits, so
+/// macOS's Automation prompt doesn't pop up over them (an update can make it forget that too).
+static ASKING: AtomicBool = AtomicBool::new(false);
+
+pub fn automation_on_hold() -> bool {
+    ASKING.load(Ordering::Relaxed)
 }
 
 /// Whether macOS lets PocketDeck press keys. Doesn't ask.
@@ -40,6 +54,14 @@ pub fn accessibility_ok() -> bool {
     }
     #[cfg(not(target_os = "macos"))]
     true
+}
+
+/// Shows macOS's Accessibility prompt (once per reset), which lists PocketDeck in System Settings.
+/// Creating the key presser is what asks (Apple's AXIsProcessTrustedWithOptions, with the prompt).
+fn ask_for_accessibility(app: &AppHandle) {
+    let _ = app.run_on_main_thread(|| {
+        let _ = enigo::Enigo::new(&enigo::Settings::default());
+    });
 }
 
 fn marker(app: &AppHandle, kind: &str) -> Option<std::path::PathBuf> {
@@ -71,7 +93,7 @@ pub fn startup(app: &AppHandle) {
     }
 }
 
-/// `kind` just worked: remember the version, and close its popup.
+/// `kind` just worked: remember the version, and close its popup and guide card.
 pub fn worked(app: &AppHandle, kind: &str) {
     let version = app.package_info().version.to_string();
     if let Some(m) = marker(app, kind) {
@@ -88,6 +110,9 @@ pub fn worked(app: &AppHandle, kind: &str) {
             p.problem = None;
         }
     });
+    if kind == ACCESSIBILITY && ASKING.swap(false, Ordering::Relaxed) {
+        close_guide(app);
+    }
 }
 
 /// `kind` was refused. Only when an update broke it does the popup show (once per run, until it
@@ -104,6 +129,9 @@ pub fn failed(app: &AppHandle, kind: &str) {
         }
         if show && p.problem.is_none() {
             p.problem = Some(kind.to_string());
+            if kind == ACCESSIBILITY {
+                ASKING.store(true, Ordering::Relaxed);
+            }
         }
     });
     if kind == ACCESSIBILITY {
@@ -134,47 +162,88 @@ fn watch_accessibility(app: AppHandle) {
     });
 }
 
-/// **Start over**: removes PocketDeck's Accessibility and Automation entries (only its own; no
-/// password needed), then asks again: macOS shows its own prompt, which leads to System Settings.
-/// Automation asks by itself the next time PocketDeck checks what's playing.
+/// **Start over**: removes PocketDeck's Accessibility entry (only its own; no password needed),
+/// then asks again, from the running app: macOS shows its prompt and lists PocketDeck, and the
+/// guide card floats above System Settings until it's switched on. Only Accessibility is reset, so
+/// no other prompt (Automation) joins in.
 #[tauri::command]
-pub fn start_over_permissions(app: AppHandle) -> Result<(), String> {
+pub async fn start_over_permissions(app: AppHandle) -> Result<(), String> {
+    ASKING.store(true, Ordering::Relaxed);
     let id = app.config().identifier.clone();
-    for service in ["Accessibility", "AppleEvents"] {
-        let ok = Command::new("tccutil")
-            .args(["reset", service, &id])
-            .status()
-            .is_ok_and(|s| s.success());
-        if !ok {
-            return Err(format!("macOS wouldn't reset the {service} permission."));
-        }
+    // Off the main thread: a stuck tccutil mustn't hang the window.
+    let reset = tauri::async_runtime::spawn_blocking(move || {
+        Command::new("tccutil").args(["reset", "Accessibility", &id]).status()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if !reset.is_ok_and(|s| s.success()) {
+        ASKING.store(false, Ordering::Relaxed);
+        return Err("macOS wouldn't reset the Accessibility permission.".into());
     }
-    for kind in [ACCESSIBILITY, AUTOMATION] {
-        if let Some(m) = marker(&app, kind) {
-            let _ = std::fs::remove_file(m);
-        }
+    if let Some(m) = marker(&app, ACCESSIBILITY) {
+        let _ = std::fs::remove_file(m);
     }
     crate::update(&app, |s| {
         s.permissions.problem = None;
         s.permissions.accessibility = Some(false);
     });
-    // A moment after the reset, so macOS has finished it before PocketDeck asks.
-    let ask = app.clone();
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        // Creating the key presser is what asks macOS (its prompt, and PocketDeck in the list).
-        let _ = ask.run_on_main_thread(|| {
-            let _ = enigo::Enigo::new(&enigo::Settings::default());
-        });
-    });
+    ask_for_accessibility(&app);
+    show_guide(&app);
     watch_accessibility(app);
     Ok(())
+}
+
+/// The guide card: a small window floating at the top right, above System Settings, on every
+/// desktop. It doesn't take focus, so System Settings keeps it.
+fn show_guide(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(GUIDE) {
+        let _ = window.show();
+        return;
+    }
+    let (w, h) = (340.0, 230.0);
+    let mut builder = WebviewWindowBuilder::new(app, GUIDE, WebviewUrl::App("index.html".into()))
+        .title("PocketDeck")
+        .inner_size(w, h)
+        .resizable(false)
+        .decorations(false)
+        .always_on_top(true)
+        .visible_on_all_workspaces(true)
+        .skip_taskbar(true)
+        .focused(false);
+    if let Ok(Some(monitor)) = app.primary_monitor() {
+        let scale = monitor.scale_factor();
+        let size = monitor.size().to_logical::<f64>(scale);
+        let origin = monitor.position().to_logical::<f64>(scale);
+        builder = builder.position(origin.x + size.width - w - 20.0, origin.y + 40.0);
+    }
+    let _ = builder.build();
+}
+
+fn close_guide(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(GUIDE) {
+        let _ = window.close();
+    }
+}
+
+/// The guide card's close button.
+#[tauri::command]
+pub fn close_permission_guide(app: AppHandle) {
+    ASKING.store(false, Ordering::Relaxed);
+    close_guide(&app);
+}
+
+/// The guide card's **Relaunch to apply**: some macOS versions apply the switch only to a fresh
+/// launch.
+#[tauri::command]
+pub fn relaunch(app: AppHandle) {
+    app.request_restart();
 }
 
 /// **Not now** on the popup.
 #[tauri::command]
 pub fn dismiss_permission(app: AppHandle) {
     app.state::<Dismissed>().0.store(true, Ordering::Relaxed);
+    ASKING.store(false, Ordering::Relaxed);
     crate::update(&app, |s| s.permissions.problem = None);
 }
 

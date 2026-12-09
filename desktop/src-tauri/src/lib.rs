@@ -309,9 +309,10 @@ pub fn run() {
             });
             tauri::async_runtime::spawn(deck::serve_usb(handle.clone()));
             tauri::async_runtime::spawn(watch_muted(handle.clone()));
+            // Permissions first: they decide whether the music check may ask macOS yet.
+            permissions::startup(&handle);
             tauri::async_runtime::spawn(music::watch(handle.clone()));
             tauri::async_runtime::spawn(updates::watch(handle.clone()));
-            permissions::startup(&handle);
             tauri::async_runtime::spawn(adb::watch(handle.clone(), agent.clone()));
             if agent.wifi_enabled() {
                 tauri::async_runtime::spawn(async move {
@@ -347,7 +348,9 @@ pub fn run() {
             updates::install_phone_app,
             adb::check_devices,
             permissions::start_over_permissions,
-            permissions::dismiss_permission
+            permissions::dismiss_permission,
+            permissions::close_permission_guide,
+            permissions::relaunch
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
