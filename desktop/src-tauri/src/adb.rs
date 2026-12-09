@@ -9,7 +9,17 @@ use std::{
     time::Duration,
 };
 
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
+use tokio::sync::Notify;
+
+/// **Check for devices**: wakes the watcher now and treats every phone as just plugged in.
+#[derive(Default)]
+pub struct CheckNow(Notify);
+
+#[tauri::command]
+pub fn check_devices(app: AppHandle) {
+    app.state::<CheckNow>().0.notify_one();
+}
 
 use crate::{
     agent::{Agent, Link},
@@ -21,6 +31,7 @@ const DECK_ACTIVITY: &str = "dev.abhinandmv.pocketdeck/.MainActivity";
 pub async fn watch(app: AppHandle, agent: Arc<Agent>) {
     let adb = find_adb();
     let mut ready = BTreeSet::new();
+    let check = app.state::<CheckNow>();
     loop {
         let (adb, agent, prev) = (adb.clone(), agent.clone(), ready.clone());
         // adb calls block, so they run off the async runtime.
@@ -39,7 +50,11 @@ pub async fn watch(app: AppHandle, agent: Arc<Agent>) {
             Ok(Err(e)) => crate::update(&app, |s| s.adb_error = Some(e)),
             Err(_) => {}
         }
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        tokio::select! {
+            () = tokio::time::sleep(Duration::from_secs(2)) => {}
+            // Forgetting them opens PocketDeck on each phone again, which reconnects (or pairs) it.
+            () = check.0.notified() => ready.clear(),
+        }
     }
 }
 

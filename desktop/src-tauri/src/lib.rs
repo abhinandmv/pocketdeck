@@ -286,6 +286,7 @@ pub fn run() {
         .manage(media::Retries::default())
         .manage(updates::Found::default())
         .manage(updates::Phones::default())
+        .manage(adb::CheckNow::default())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let agent = Arc::new(Agent::load(dir.clone()));
@@ -338,7 +339,8 @@ pub fn run() {
             updates::check_for_updates,
             updates::install_update,
             updates::set_auto_update,
-            updates::update_phones_now
+            updates::update_phones_now,
+            adb::check_devices
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

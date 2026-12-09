@@ -1,13 +1,25 @@
 <script lang="ts">
+  import { invoke } from "@tauri-apps/api/core";
   import { linkOf, linkText, phoneUpdate, type Status } from "./status";
 
   let { status, onopen }: { status: Status; onopen: (deckId: string) => void } = $props();
 
   const MODES: Record<string, string> = { auto: "Auto", keysOnly: "Keys only", ambientOnly: "Ambient only" };
+
+  /** True for a moment after **Check for devices**, long enough for the watcher's next look. */
+  let checking = $state(false);
+  async function checkDevices() {
+    checking = true;
+    await invoke("check_devices");
+    setTimeout(() => (checking = false), 2500);
+  }
 </script>
 
-<h1>Phones</h1>
-<p class="muted intro">Plug a phone in over USB to pair it, or pair over Wi‑Fi from <b>Settings</b>.</p>
+<div class="head">
+  <h1>Phones</h1>
+  <button onclick={checkDevices} disabled={checking}>{checking ? "Checking…" : "Check for devices"}</button>
+</div>
+<p class="muted intro">Plug a phone in over USB to pair it, or pair over Wi‑Fi from <b>Settings</b>. If a plugged-in phone doesn't show up, click <b>Check for devices</b>: it opens PocketDeck on every phone on USB again.</p>
 
 <div class="cards">
   {#each status.paired as deck (deck.id)}
@@ -26,17 +38,31 @@
     </button>
   {/each}
   <div class="add muted">
-    {status.paired.length === 0 ? "No phones yet: plug one in with USB debugging on" : "Plug in another phone to add it"}
+    {status.paired.length === 0 ? "No phones yet: plug one in with USB debugging on, then click Check for devices if it doesn't appear" : "Plug in another phone to add it"}
   </div>
 </div>
 
 {#if status.phones.length}
   <p class="muted small">On USB now: {status.phones.join(", ")}</p>
+{:else if status.adb_error}
+  <p class="error small">{status.adb_error}</p>
+{:else}
+  <p class="muted small">No phone on USB. Check the cable, and that USB debugging is on (and the phone allowed this computer).</p>
 {/if}
 
 <style>
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    max-width: 920px;
+  }
+  .head h1 {
+    margin-bottom: 8px;
+  }
   .intro {
-    margin: -12px 0 22px;
+    margin: 0 0 22px;
+    max-width: 760px;
   }
   .cards {
     display: grid;
