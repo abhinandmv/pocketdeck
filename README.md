@@ -42,6 +42,28 @@ irm https://raw.githubusercontent.com/abhinandmv/pocketdeck/main/install.ps1 | i
 
 It downloads the latest release, checks every file against its published checksum, installs and opens PocketDeck, asks whether it should start when you log in, and installs the phone app over USB. Running it again updates or repairs PocketDeck and keeps your settings, phones, Keys and Media library. After that, both apps update themselves.
 
+### Or let your AI assistant set it up
+
+Paste this into an AI assistant that can run commands on your computer (Claude Code, Cursor, and the like):
+
+```text
+Help me install PocketDeck (https://github.com/abhinandmv/pocketdeck), an open-source app
+that turns my old Android phone into a Stream Deck-style key panel for my computer.
+
+1. Read the Install section of the README first: https://github.com/abhinandmv/pocketdeck#install
+2. Check which operating system I'm on and run the official installer for it (install.sh on
+   macOS or Linux, install.ps1 on Windows). Show me the command before running it.
+3. Walk me through turning on Developer options and USB debugging on my phone (on Xiaomi
+   phones also "Install via USB"), then plugging it in.
+4. If the installer can't find adb, help me install Android SDK platform-tools, or tell me
+   how to install the PocketDeck .apk on the phone myself.
+5. Finish by checking that PocketDeck is running on the computer and that the phone shows
+   as connected in its Phones page.
+
+Only download PocketDeck from github.com/abhinandmv/pocketdeck. Don't turn off any security
+features, and ask me before changing system settings.
+```
+
 > **Tested on macOS and Android only.** The Windows and Linux apps and the Windows installer are built with every release but haven't been tried on real machines yet. If you use them, please [open an issue](https://github.com/abhinandmv/pocketdeck/issues) with what works and what doesn't.
 
 ### Or download the files yourself
