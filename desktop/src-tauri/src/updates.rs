@@ -76,14 +76,15 @@ pub fn auto_on(app: &AppHandle) -> bool {
 /// automatically** on, installs what it finds; never in a development build, which would otherwise
 /// be swapped for the published one.
 pub async fn watch(app: AppHandle) {
-    tokio::time::sleep(Duration::from_secs(60)).await;
+    // Soon after start: right after an update, phones still on the old app are found straight away.
+    tokio::time::sleep(Duration::from_secs(5)).await;
     loop {
         let found = check(&app).await;
         if auto_on(&app) && !cfg!(debug_assertions) {
-            // Phones first: the desktop update restarts the app, which would cut an install short.
-            update_phones(&app, false, false).await;
             if found {
-                let _ = install(&app).await; // errors show in Settings
+                let _ = install(&app, false).await; // updates the phones first; errors show in Settings
+            } else {
+                update_phones(&app, false, false).await;
             }
         }
         let failed = app.state::<Mutex<crate::Status>>().lock().unwrap().updates.error.is_some();
@@ -123,12 +124,16 @@ pub async fn check(app: &AppHandle) -> bool {
     found
 }
 
-/// Downloads and installs the update found last, then restarts into it.
-pub async fn install(app: &AppHandle) -> Result<(), String> {
+/// Brings the phones on USB up to the new phone app, then downloads and installs the desktop update
+/// found last and restarts into it. Phones first: the restart would cut a phone install short.
+/// `retry_refused`: also try phones Android refused before (when the user clicked Update now).
+pub async fn install(app: &AppHandle, retry_refused: bool) -> Result<(), String> {
     let update = app.state::<Found>().0.lock().unwrap().clone();
     let Some(update) = update else {
         return Err("There's no update to install. Check for updates first.".into());
     };
+    crate::update(app, |s| s.updates.busy = Some("Updating the phone app first…".into()));
+    update_phones(app, retry_refused, false).await;
     crate::update(app, |s| {
         s.updates.error = None;
         s.updates.busy = Some("Downloading…".into());
@@ -416,7 +421,7 @@ pub async fn check_for_updates(app: AppHandle) {
 
 #[tauri::command]
 pub async fn install_update(app: AppHandle) -> Result<(), String> {
-    install(&app).await
+    install(&app, true).await
 }
 
 /// **Update now** on a phone's page: every phone on USB with an older app, including ones refused before.
