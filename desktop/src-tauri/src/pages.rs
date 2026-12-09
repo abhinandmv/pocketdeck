@@ -284,18 +284,12 @@ fn is_color(c: &str) -> bool {
     c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|ch| ch.is_ascii_hexdigit())
 }
 
-/// What a fresh install shows, so there's something to press straight away.
+/// What a fresh install shows: a Home page of everyday Keys (the same ready-made ones the editor
+/// offers), with a row left free for the user's own.
 fn starter() -> Vec<Page> {
-    let (terminal, hello) = if cfg!(target_os = "macos") {
-        ("Terminal", "say hi")
-    } else if cfg!(windows) {
-        ("cmd", "msg * Hi from PocketDeck")
-    } else {
-        ("gnome-terminal", "notify-send 'Hi from PocketDeck'")
-    };
-    let key = |id: &str, col, label: &str, icon: &str, color: &str, action| Key {
-        id: id.into(),
-        row: 0,
+    let key = |row, col, label: &str, icon: &str, color: &str, action| Key {
+        id: format!("home-{row}-{col}"),
+        row,
         col,
         label: label.into(),
         icon: icon.into(),
@@ -303,43 +297,37 @@ fn starter() -> Vec<Page> {
         image: None,
         action,
     };
+    let hotkey = |modifiers: &[&str], key: &str| Action::Hotkey {
+        modifiers: modifiers.iter().map(|m| m.to_string()).collect(),
+        key: key.into(),
+    };
+    let media = "#30363d";
+    let mut keys = vec![
+        key(0, 0, "Mic", "🎙️", "#1f6feb", Action::MuteMic),
+        key(0, 1, "Sound", "🔊", "#2d6a4f", Action::MuteSpeaker),
+        key(0, 2, "Previous", "⏮️", media, hotkey(&[], "previous")),
+        key(0, 3, "Play / Pause", "⏯️", media, hotkey(&[], "playpause")),
+        key(0, 4, "Next", "⏭️", media, hotkey(&[], "next")),
+        key(1, 0, "Volume down", "🔉", media, hotkey(&[], "volumedown")),
+        key(1, 1, "Volume up", "🔊", media, hotkey(&[], "volumeup")),
+        key(1, 4, "PocketDeck help", "❓", "#8250df", Action::OpenUrl {
+            url: "https://github.com/abhinandmv/pocketdeck#readme".into(),
+        }),
+    ];
+    // "cmd" is ⌘ on macOS and the Windows key on Windows.
+    if cfg!(target_os = "macos") {
+        keys.push(key(1, 2, "Screenshot", "📸", "#1f6feb", hotkey(&["cmd", "shift"], "4")));
+        keys.push(key(1, 3, "Lock", "🔒", "#1f6feb", hotkey(&["ctrl", "cmd"], "q")));
+    } else if cfg!(windows) {
+        keys.push(key(1, 2, "Screenshot", "📸", "#1f6feb", hotkey(&["cmd", "shift"], "s")));
+        keys.push(key(1, 3, "Lock", "🔒", "#1f6feb", hotkey(&["cmd"], "l")));
+    }
     vec![Page {
         id: "home".into(),
         name: "Home".into(),
         rows: 3,
         cols: 5,
-        keys: vec![
-            key(
-                "github",
-                0,
-                "GitHub",
-                "🐙",
-                "#24292f",
-                Action::OpenUrl {
-                    url: "https://github.com".into(),
-                },
-            ),
-            key(
-                "terminal",
-                1,
-                "Terminal",
-                "💻",
-                "#1f6feb",
-                Action::LaunchApp {
-                    app: terminal.into(),
-                },
-            ),
-            key(
-                "hello",
-                2,
-                "Say hi",
-                "👋",
-                "#8250df",
-                Action::Shell {
-                    command: hello.into(),
-                },
-            ),
-        ],
+        keys,
     }]
 }
 
@@ -352,17 +340,8 @@ mod tests {
         let pages = starter();
         validate(&pages).unwrap();
         let text = deck_view(&pages).to_string();
-        assert!(text.contains("\"GitHub\""));
-        for secret in [
-            "github.com",
-            "say hi",
-            "openUrl",
-            "shell",
-            "launchApp",
-            "hotkey",
-            "modifiers",
-            "Terminal\"}",
-        ] {
+        assert!(text.contains("\"Play / Pause\""));
+        for secret in ["github.com", "openUrl", "hotkey", "modifiers", "volumeup", "muteMic"] {
             assert!(!text.contains(secret), "Deck view leaks {secret}: {text}");
         }
     }
