@@ -66,7 +66,7 @@ pub async fn watch(app: AppHandle) {
         {
             let before = app.state::<Watch>().borrow().clone();
             let now = tauri::async_runtime::spawn_blocking(move || {
-                let track = read();
+                let (track, allowed) = read();
                 // Cover art only when the track changes: it's the slow part.
                 let same = matches!((&track, &before.track), (Some(a), Some(b)) if a.id == b.id && a.app == b.app);
                 let artwork = if same {
@@ -74,10 +74,17 @@ pub async fn watch(app: AppHandle) {
                 } else {
                     track.as_ref().and_then(artwork).map(Arc::new)
                 };
-                Playing { track, artwork }
+                (Playing { track, artwork }, allowed)
             })
             .await
             .unwrap_or_default();
+            // macOS answered for Spotify or Music: Automation works, or was refused.
+            match now.1 {
+                Some(true) => crate::permissions::worked(&app, crate::permissions::AUTOMATION),
+                Some(false) => crate::permissions::failed(&app, crate::permissions::AUTOMATION),
+                None => {}
+            }
+            let now = now.0;
             app.state::<Watch>().send_if_modified(|p| {
                 let changed = *p != now;
                 if changed {
@@ -121,18 +128,29 @@ pub fn control(app_name: &str, control: &str) -> Result<(), String> {
     system::osascript(script).map(|_| ())
 }
 
-/// What's playing now: a playing app first, else a paused one; None if neither has a track.
-fn read() -> Option<Track> {
+/// What's playing now: a playing app first, else a paused one; None if neither has a track. Also
+/// whether macOS let PocketDeck ask (None: no music app was running to ask).
+fn read() -> (Option<Track>, Option<bool>) {
+    let mut allowed = None;
     let tracks: Vec<Track> = [("spotify", "Spotify", SPOTIFY), ("music", "Music", MUSIC)]
         .into_iter()
         .filter(|(_, process, _)| running(process))
-        .filter_map(|(app, _, script)| parse(app, &system::osascript(script).ok()?))
+        .filter_map(|(app, _, script)| match system::osascript(script) {
+            Ok(out) => {
+                allowed = Some(true);
+                parse(app, &out)
+            }
+            Err(e) => {
+                // -1743: "Not authorized to send Apple events" (Automation is off for PocketDeck).
+                if e.contains("-1743") && allowed.is_none() {
+                    allowed = Some(false);
+                }
+                None
+            }
+        })
         .collect();
-    tracks
-        .iter()
-        .find(|t| t.playing)
-        .or(tracks.first())
-        .cloned()
+    let track = tracks.iter().find(|t| t.playing).or(tracks.first()).cloned();
+    (track, allowed)
 }
 
 fn running(process: &str) -> bool {

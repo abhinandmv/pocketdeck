@@ -24,8 +24,14 @@ pub fn run(app: &AppHandle, action: &Action) -> Result<(), String> {
                 let _ = tx.send(hotkey(&modifiers, &key));
             })
             .map_err(|e| e.to_string())?;
-            rx.recv()
-                .unwrap_or_else(|_| Err("The hotkey didn't run.".into()))
+            let result = rx.recv().unwrap_or_else(|_| Err("The hotkey didn't run.".into()));
+            // Refused for lack of Accessibility: the window offers to fix it (Start over).
+            if result.is_ok() {
+                crate::permissions::worked(app, crate::permissions::ACCESSIBILITY);
+            } else if !crate::permissions::accessibility_ok() {
+                crate::permissions::failed(app, crate::permissions::ACCESSIBILITY);
+            }
+            result
         }
         Action::OpenUrl { url } => tauri_plugin_opener::open_url(url, None::<&str>)
             .map_err(|e| format!("Couldn't open {url}: {e}")),

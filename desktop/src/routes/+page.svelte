@@ -10,7 +10,7 @@
   import PhonePage from "$lib/PhonePage.svelte";
   import SettingsPage from "$lib/SettingsPage.svelte";
   import AmbientPage from "$lib/AmbientPage.svelte";
-  import { linkOf, linkText, phoneUpdate, type Status } from "$lib/status";
+  import { linkOf, linkText, PERMISSION_TEXT, phoneUpdate, type Status } from "$lib/status";
 
   type View =
     | { page: "phones" }
@@ -46,6 +46,21 @@
   /** The phone pinned at the bottom of the sidebar: the first connected one, else the first paired. */
   const pinned = $derived(status?.paired.find((d) => status && linkOf(status, d.id)) ?? status?.paired[0]);
 </script>
+
+{#if status?.permissions.problem}
+  {@const text = PERMISSION_TEXT[status.permissions.problem]}
+  <div class="scrim">
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="perm-title">
+      <h2 id="perm-title">Allow {text.name} again</h2>
+      <p>PocketDeck was updated, and macOS still remembers the old version, so it won't let PocketDeck {text.for}, even if System Settings shows it switched on.</p>
+      <p class="muted"><b>Start over</b> clears the old permission. macOS then asks you to allow it once more.</p>
+      <div class="dialog-buttons">
+        <button class="primary" onclick={() => invoke("start_over_permissions")}>Start over</button>
+        <button onclick={() => invoke("dismiss_permission")}>Not now</button>
+      </div>
+    </div>
+  </div>
+{/if}
 
 <div class="app">
   <nav aria-label="PocketDeck">
@@ -169,6 +184,31 @@
     font-size: 11px;
     font-weight: 600;
     color: var(--accent);
+  }
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    display: grid;
+    place-items: center;
+    background: rgba(0, 0, 0, 0.6);
+  }
+  .dialog {
+    width: min(480px, calc(100vw - 48px));
+    padding: 24px;
+    border-radius: 16px;
+    background: var(--surface);
+    border: 1px solid var(--line-2);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+  }
+  .dialog p {
+    line-height: 1.5;
+  }
+  .dialog-buttons {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 18px;
   }
   .pinned {
     margin-top: auto;

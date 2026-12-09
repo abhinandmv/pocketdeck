@@ -8,6 +8,7 @@ mod library;
 mod media;
 mod music;
 mod pages;
+mod permissions;
 mod system;
 mod updates;
 mod wifi;
@@ -42,6 +43,7 @@ pub struct Status {
     /// Per connected Deck: its Media library and Ambient selection, as it last reported them.
     ambient: std::collections::BTreeMap<String, media::DeckAmbient>,
     updates: updates::Updates,
+    permissions: permissions::Permissions,
 }
 
 impl Status {
@@ -287,6 +289,7 @@ pub fn run() {
         .manage(updates::Found::default())
         .manage(updates::Phones::default())
         .manage(adb::CheckNow::default())
+        .manage(permissions::Dismissed::default())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let agent = Arc::new(Agent::load(dir.clone()));
@@ -308,6 +311,7 @@ pub fn run() {
             tauri::async_runtime::spawn(watch_muted(handle.clone()));
             tauri::async_runtime::spawn(music::watch(handle.clone()));
             tauri::async_runtime::spawn(updates::watch(handle.clone()));
+            permissions::startup(&handle);
             tauri::async_runtime::spawn(adb::watch(handle.clone(), agent.clone()));
             if agent.wifi_enabled() {
                 tauri::async_runtime::spawn(async move {
@@ -341,7 +345,9 @@ pub fn run() {
             updates::set_auto_update,
             updates::update_phones_now,
             updates::install_phone_app,
-            adb::check_devices
+            adb::check_devices,
+            permissions::start_over_permissions,
+            permissions::dismiss_permission
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

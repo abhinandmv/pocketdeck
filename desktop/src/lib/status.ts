@@ -34,7 +34,19 @@ export type Status = {
     /** Model names of phones on USB with no PocketDeck app. */
     phones_without_app: string[];
   };
+  /** macOS privacy permissions (permissions.rs). */
+  permissions: {
+    /** A permission an update broke (the popup offers Start over). */
+    problem: "accessibility" | "automation" | null;
+    accessibility: boolean | null;
+  };
 };
+
+/** What each permission is for, in the popup and Settings. */
+export const PERMISSION_TEXT = {
+  accessibility: { name: "Accessibility", for: "press hotkeys and media keys" },
+  automation: { name: "Automation", for: "see what Spotify or Music is playing" },
+} as const;
 
 /** A phone's Ambient settings (media.rs `AmbientSettings`). The phone takes only the choices below. */
 export type AmbientSettings = {

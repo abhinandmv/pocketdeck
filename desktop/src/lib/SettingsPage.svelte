@@ -94,6 +94,24 @@
   {/if}
 </section>
 
+{#if status.permissions.accessibility !== null}
+  <section>
+    <h2>Permissions</h2>
+    <p>
+      Accessibility:
+      {#if status.permissions.accessibility}<span class="ok">allowed</span>{:else}<span class="error">not allowed</span>{/if}
+      <span class="muted small">(hotkey and media Keys)</span>
+    </p>
+    <p class="muted small">
+      If macOS keeps asking even though System Settings shows PocketDeck switched on (common after an update),
+      <b>Start over</b> clears PocketDeck's old Accessibility and Automation permissions so you can allow them once more.
+    </p>
+    <div class="row">
+      <button onclick={() => invoke("start_over_permissions")}>Start over</button>
+    </div>
+  </section>
+{/if}
+
 <section>
   <h2>Running in the background</h2>
   {#if loginError}<p class="error">{loginError}</p>{/if}
@@ -200,6 +218,9 @@
     display: inline-block;
     padding: 0.5rem;
     margin: 0.75rem 0 0.5rem;
+  }
+  .ok {
+    color: var(--accent);
   }
   .new {
     margin-left: 8px;
