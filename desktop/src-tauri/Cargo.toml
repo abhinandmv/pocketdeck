@@ -1,6 +1,6 @@
 [package]
 name = "desktop"
-version = "0.1.2"
+version = "0.1.3"
 description = "PocketDeck Agent: turns an Android phone into a deck of programmable keys"
 authors = ["abhinandmv"]
 edition = "2024"
