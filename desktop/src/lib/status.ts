@@ -31,6 +31,8 @@ export type Status = {
     phone_app: string | null;
     phone_busy: string | null;
     phone_errors: string[];
+    /** Model names of phones on USB with no PocketDeck app. */
+    phones_without_app: string[];
   };
 };
 

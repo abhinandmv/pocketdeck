@@ -340,6 +340,7 @@ pub fn run() {
             updates::install_update,
             updates::set_auto_update,
             updates::update_phones_now,
+            updates::install_phone_app,
             adb::check_devices
         ])
         .build(tauri::generate_context!())

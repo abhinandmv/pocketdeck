@@ -37,8 +37,8 @@ pub async fn watch(app: AppHandle, agent: Arc<Agent>) {
         // adb calls block, so they run off the async runtime.
         match tauri::async_runtime::spawn_blocking(move || tick(&adb, &agent, prev)).await {
             Ok(Ok(now)) => {
-                // A phone just plugged in may run an older app (updated if Update automatically is on).
-                if now.iter().any(|s| !ready.contains(s)) {
+                // A phone plugged in or out: which ones lack the app, and an older app may need updating.
+                if now != ready {
                     tauri::async_runtime::spawn(crate::updates::phone_plugged_in(app.clone()));
                 }
                 ready = now;
@@ -192,8 +192,12 @@ fn install_error(output: &str) -> String {
             .into(),
         Some("INSTALL_FAILED_VERSION_DOWNGRADE") => "it already has a newer PocketDeck app.".into(),
         Some("INSTALL_FAILED_INSUFFICIENT_STORAGE") => "it's out of storage space.".into(),
-        Some("INSTALL_FAILED_USER_RESTRICTED") => {
-            "the phone blocked installing over USB (allow \"Install via USB\" in Developer options).".into()
+        // The phone asked "Install?" and nobody tapped it in time, or said no, or it doesn't allow
+        // installing over USB at all (Xiaomi: Developer options → Install via USB).
+        Some("INSTALL_FAILED_USER_RESTRICTED" | "INSTALL_FAILED_ABORTED") => {
+            "the phone didn't allow it. If it asks, tap Install on the phone; on Xiaomi phones, also turn on \
+             Developer options → Install via USB."
+                .into()
         }
         Some(code) => format!("Android refused it ({code})."),
         None => format!("adb failed: {}", output.trim()),
@@ -216,6 +220,9 @@ mod tests {
         let out = "Performing Streamed Install\nadb: failed to install x.apk: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package signatures do not match]";
         assert!(install_error(out).contains("signed with a different key"));
         assert!(install_error("Failure [INSTALL_FAILED_OOPS]").contains("INSTALL_FAILED_OOPS"));
+        // Nobody tapped Install on the phone (or Xiaomi's Install via USB is off).
+        let blocked = "adb: failed to install x.apk: Failure [INSTALL_FAILED_USER_RESTRICTED: Install canceled by user]";
+        assert!(install_error(blocked).contains("tap Install on the phone"));
     }
 
     #[test]

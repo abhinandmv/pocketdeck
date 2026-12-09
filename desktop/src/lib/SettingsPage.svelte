@@ -112,6 +112,33 @@
   </p>
 </section>
 
+{#if updates.phones_without_app.length || (updates.phone_busy?.startsWith("Installing"))}
+  <section>
+    <h2>Phone app</h2>
+    {#if updates.phone_busy}
+      <p class="muted">{updates.phone_busy} Watch the phone: if it asks, tap <b>Install</b>.</p>
+    {:else}
+      {@const failed = updates.phone_errors.length > 0}
+      {#if failed}
+        <p class="error"><b>Install failed.</b></p>
+        {#each updates.phone_errors as e}<p class="error">{e}</p>{/each}
+      {:else}
+        <p>
+          {updates.phones_without_app.join(", ")}
+          {updates.phones_without_app.length === 1 ? "is" : "are"} plugged in but {updates.phones_without_app.length === 1 ? "doesn't" : "don't"} have PocketDeck yet.
+        </p>
+      {/if}
+      <div class="row">
+        <button class="primary" onclick={() => invoke("install_phone_app")}>
+          {failed ? "Try again" : `Install on ${updates.phones_without_app.length === 1 ? "phone" : "phones"}`}
+        </button>
+        <span class="muted small">Installs the latest PocketDeck over USB, then opens and pairs it.</span>
+      </div>
+      <p class="muted small">On Xiaomi phones, turn on <b>Developer options → Install via USB</b> first.</p>
+    {/if}
+  </section>
+{/if}
+
 <section>
   <h2>Updates</h2>
   <p>

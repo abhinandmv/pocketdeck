@@ -43,6 +43,8 @@ pub struct Updates {
     pub phone_busy: Option<String>,
     /// Why phones couldn't be updated, from the last try.
     pub phone_errors: Vec<String>,
+    /// Phones on USB with no PocketDeck app at all (their model names), for **Install on phones**.
+    pub phones_without_app: Vec<String>,
 }
 
 /// The update found by the last check, ready to install.
@@ -79,7 +81,7 @@ pub async fn watch(app: AppHandle) {
         let found = check(&app).await;
         if auto_on(&app) && !cfg!(debug_assertions) {
             // Phones first: the desktop update restarts the app, which would cut an install short.
-            update_phones(&app, false).await;
+            update_phones(&app, false, false).await;
             if found {
                 let _ = install(&app).await; // errors show in Settings
             }
@@ -212,16 +214,36 @@ pub fn app_update_message(version: &str) -> String {
     serde_json::json!({ "type": "appUpdate", "version": version }).to_string()
 }
 
-/// A phone was plugged in: with **Update automatically** on, bring its app up to date.
+/// A phone was plugged in: note whether it has the app, and with **Update automatically** on,
+/// bring an older one up to date.
 pub async fn phone_plugged_in(app: AppHandle) {
+    find_phones_without_app(&app).await;
     if auto_on(&app) && !cfg!(debug_assertions) {
-        update_phones(&app, false).await;
+        update_phones(&app, false, false).await;
     }
 }
 
-/// Installs the latest phone app on every phone on USB that runs an older one, one at a time. One
-/// phone failing doesn't stop the others. `retry_refused`: also try phones Android refused before.
-async fn update_phones(app: &AppHandle, retry_refused: bool) {
+/// Which phones on USB have no PocketDeck app (shown in Settings with an Install button).
+async fn find_phones_without_app(app: &AppHandle) {
+    let serials = app.state::<Mutex<crate::Status>>().lock().unwrap().phones.clone();
+    let adb = crate::adb::find_adb();
+    let missing = tauri::async_runtime::spawn_blocking(move || {
+        serials
+            .iter()
+            .filter(|s| crate::adb::installed_version(&adb, s).is_none())
+            .map(|s| crate::adb::model(&adb, s))
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+    crate::update(app, |s| s.updates.phones_without_app = missing);
+}
+
+/// Installs the latest phone app on every phone on USB that runs an older one (and, with
+/// `install_missing`, on phones that have none), one at a time, then opens it, which pairs or
+/// reconnects it. One phone failing doesn't stop the others. `retry_refused`: also try phones
+/// Android refused before.
+async fn update_phones(app: &AppHandle, retry_refused: bool, install_missing: bool) {
     let phones = app.state::<Phones>();
     let Ok(_running) = phones.running.try_lock() else { return };
     let Some(latest) = phones.latest.lock().unwrap().clone() else { return };
@@ -240,11 +262,17 @@ async fn update_phones(app: &AppHandle, retry_refused: bool) {
         })
         .await
         .unwrap_or((None, serial.clone()));
-        // A phone without the app, or with one we can't read, is left alone.
-        if !installed.is_some_and(|v| newer(&latest.version, &v)) {
+        // A phone without the app is only installed on when asked; one we can't read is left alone.
+        let fresh = installed.is_none();
+        let wanted = match &installed {
+            Some(v) => newer(&latest.version, v),
+            None => install_missing,
+        };
+        if !wanted {
             continue;
         }
-        crate::update(app, |s| s.updates.phone_busy = Some(format!("Updating {model}…")));
+        let doing = if fresh { "Installing PocketDeck on" } else { "Updating" };
+        crate::update(app, |s| s.updates.phone_busy = Some(format!("{doing} {model}…")));
         if apk.is_none() {
             match download_apk(app, &latest).await {
                 Ok(path) => apk = Some(path),
@@ -265,7 +293,8 @@ async fn update_phones(app: &AppHandle, retry_refused: bool) {
         .await
         .unwrap_or_else(|e| Err(e.to_string()));
         if let Err(e) = result {
-            errors.push(format!("{model} couldn't be updated: {e}"));
+            let what = if fresh { "installed on" } else { "updated" };
+            errors.push(if fresh { format!("PocketDeck couldn't be {what} {model}: {e}") } else { format!("{model} couldn't be {what}: {e}") });
             phones.refused.lock().unwrap().insert(key);
         }
     }
@@ -273,6 +302,7 @@ async fn update_phones(app: &AppHandle, retry_refused: bool) {
         s.updates.phone_busy = None;
         s.updates.phone_errors = errors;
     });
+    find_phones_without_app(app).await;
 }
 
 /// Downloads the phone app into the cache folder (once per version). Android checks the APK's
@@ -395,7 +425,21 @@ pub async fn update_phones_now(app: AppHandle) {
     if app.state::<Phones>().latest.lock().unwrap().is_none() {
         check(&app).await;
     }
-    update_phones(&app, true).await;
+    update_phones(&app, true, false).await;
+}
+
+/// **Install on phones** in Settings: the phone app on every phone on USB that doesn't have it.
+#[tauri::command]
+pub async fn install_phone_app(app: AppHandle) {
+    if app.state::<Phones>().latest.lock().unwrap().is_none() {
+        check(&app).await;
+    }
+    if app.state::<Phones>().latest.lock().unwrap().is_none() {
+        let error = "Couldn't find the phone app in the latest release (see Updates).".to_string();
+        crate::update(&app, |s| s.updates.phone_errors = vec![error]);
+        return;
+    }
+    update_phones(&app, true, true).await;
 }
 
 #[tauri::command]
