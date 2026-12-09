@@ -79,47 +79,100 @@
     return page?.keys.find((k) => k.row === row && k.col === col);
   }
 
-  /** A Key being dragged to another cell: which one, where the press began, and the cell under the pointer. */
-  let drag = $state<{ id: string; x: number; y: number; moved: boolean; over: string | null } | null>(null);
+  /**
+   * A Key being dragged: which one, the cell it came from, where the press began, how far the pointer
+   * has moved, and the cell under it. `dropped` freezes it while the move saves.
+   */
+  let drag = $state<{
+    id: string; from: string; x: number; y: number; dx: number; dy: number;
+    moved: boolean; over: string | null; dropped: boolean;
+  } | null>(null);
+  /** Keys gliding into place after a drop: where (and how big) they start, relative to their cell. */
+  let settle = $state<Record<string, { x: number; y: number; scale: number }>>({});
   let justDropped = false;
 
+  /**
+   * Every cell's place on screen, taken when a drag starts, before anything moves. Hit-testing the
+   * live page instead would loop: the Key making room slides out from under the pointer, so it's no
+   * longer "under" it and slides back.
+   */
+  let cells: { cell: string; r: DOMRect }[] = [];
+  const rectOf = (cell: string) => cells.find((c) => c.cell === cell)?.r;
+
   function startDrag(e: PointerEvent, key: Key | undefined) {
-    if (key && e.button === 0) drag = { id: key.id, x: e.clientX, y: e.clientY, moved: false, over: null };
+    if (!key || e.button !== 0 || drag) return;
+    cells = [...document.querySelectorAll<HTMLElement>("[data-cell]")].map((el) => ({ cell: el.dataset.cell!, r: el.getBoundingClientRect() }));
+    drag = { id: key.id, from: `${key.row},${key.col}`, x: e.clientX, y: e.clientY, dx: 0, dy: 0, moved: false, over: null, dropped: false };
   }
 
   function moveDrag(e: PointerEvent) {
-    if (!drag) return;
+    if (!drag || drag.dropped) return;
+    drag.dx = e.clientX - drag.x;
+    drag.dy = e.clientY - drag.y;
     // A few pixels of wobble is still a click.
-    if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+    if (!drag.moved && Math.hypot(drag.dx, drag.dy) < 6) return;
     drag.moved = true;
-    const cell = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-cell]");
-    drag.over = cell?.dataset.cell ?? null;
+    const { clientX: x, clientY: y } = e;
+    drag.over = cells.find(({ r }) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)?.cell ?? null;
   }
 
-  /** Drops the Key on the cell under the pointer: it moves there, swapping places with a Key already there. */
-  function endDrag() {
+  /**
+   * Drops the Key on the cell under the pointer: it moves there, swapping places with a Key already
+   * there, and glides from the pointer into its new cell. Anywhere else, it glides back.
+   */
+  async function endDrag() {
     const d = drag;
-    drag = null;
-    if (!d?.moved) return;
+    if (!d || d.dropped) return;
+    if (!d.moved) return void (drag = null);
+    d.dropped = true;
     justDropped = true;
     setTimeout(() => (justDropped = false));
-    if (!d.over) return;
-    const [row, col] = d.over.split(",").map(Number);
     const from = page?.keys.find((k) => k.id === d.id);
-    if (!from || (from.row === row && from.col === col)) return;
-    const next = withPage((p) => ({
-      ...p,
-      keys: p.keys.map((k) =>
-        k.id === d.id ? { ...k, row, col } : k.row === row && k.col === col ? { ...k, row: from.row, col: from.col } : k,
-      ),
-    }));
-    // An open form follows its Key; a new Key's form closes if its cell was taken.
-    if (draft) {
-      const moved = next[current].keys.find((k) => k.id === draft?.id);
-      if (moved) draft = { ...draft, row: moved.row, col: moved.col };
-      else if (draft.row === row && draft.col === col) draft = null;
+    const origin = rectOf(d.from);
+    const dest = d.over && d.over !== d.from ? rectOf(d.over) : undefined;
+    let landed = false;
+    if (from && origin && dest && d.over) {
+      const [row, col] = d.over.split(",").map(Number);
+      const next = withPage((p) => ({
+        ...p,
+        keys: p.keys.map((k) =>
+          k.id === d.id ? { ...k, row, col } : k.row === row && k.col === col ? { ...k, row: from.row, col: from.col } : k,
+        ),
+      }));
+      // An open form follows its Key; a new Key's form closes if its cell was taken.
+      if (draft) {
+        const moved = next[current].keys.find((k) => k.id === draft?.id);
+        if (moved) draft = { ...draft, row: moved.row, col: moved.col };
+        else if (draft.row === row && draft.col === col) draft = null;
+      }
+      const swapped = page?.keys.find((k) => k.row === row && k.col === col);
+      landed = await save(next);
+      // Same render as the new layout, so nothing jumps: the dropped Key starts where the pointer left
+      // it, and the Key it swapped with where its make-room preview put it (already in its new cell).
+      if (landed) {
+        settle = { [d.id]: { x: origin.left + d.dx - dest.left, y: origin.top + d.dy - dest.top, scale: 1.06 } };
+        if (swapped) settle[swapped.id] = { x: 0, y: 0, scale: 0.94 };
+      }
     }
-    save(next);
+    if (!landed) settle = { [d.id]: { x: d.dx, y: d.dy, scale: 1.06 } };
+    drag = null;
+    // Next frame, let go: the transition in CSS glides it home.
+    requestAnimationFrame(() => requestAnimationFrame(() => (settle = {})));
+  }
+
+  /** Inline motion for one cell while dragging or landing; none otherwise (the stylesheet's press effect applies). */
+  function motion(key: Key | undefined, row: number, col: number): string | undefined {
+    if (!key) return undefined;
+    if (drag?.moved && drag.id === key.id) return `transform: translate(${drag.dx}px, ${drag.dy}px) scale(1.06); transition: none`;
+    const start = settle[key.id];
+    if (start) return `transform: translate(${start.x}px, ${start.y}px) scale(${start.scale}); transition: none`;
+    // The Key under the dragged one slides over to the empty spot, showing the swap before the drop.
+    if (drag?.moved && drag.over === `${row},${col}`) {
+      const here = rectOf(drag.over);
+      const there = rectOf(drag.from);
+      if (here && there) return `transform: translate(${there.left - here.left}px, ${there.top - here.top}px) scale(0.94)`;
+    }
+    return undefined;
   }
 
   function editCell(row: number, col: number) {
@@ -256,7 +309,7 @@
   }
 </script>
 
-<svelte:window onkeydown={record} onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={() => (drag = null)} />
+<svelte:window onkeydown={record} onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={endDrag} />
 
 <section>
   <h2>Pages</h2>
@@ -288,9 +341,10 @@
               class="cell"
               class:filled={!!key}
               class:selected={draft?.row === row && draft?.col === col}
-              class:dragging={drag?.moved && drag.id === key?.id}
-              class:drop={drag?.moved && drag.over === `${row},${col}` && drag.id !== key?.id}
+              class:lifted={drag?.moved && drag.id === key?.id}
+              class:drop={drag?.moved && !key && drag.over === `${row},${col}`}
               data-cell="{row},{col}"
+              style={motion(key, row, col)}
               style:--key={key ? keyFace(key.color) : undefined}
               onpointerdown={(e) => startDrag(e, key)}
               onclick={() => editCell(row, col)}
@@ -500,9 +554,11 @@
     color: #fff;
     background: linear-gradient(180deg, color-mix(in srgb, var(--key) 84%, white), var(--key) 55%, color-mix(in srgb, var(--key) 86%, black));
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 5px 0 color-mix(in srgb, var(--key) 50%, black), 0 9px 14px rgba(0, 0, 0, 0.5);
-    transition: transform 45ms ease-out, box-shadow 45ms ease-out, filter 45ms;
+    /* Slower for gliding into place after a drag; the press below stays instant. */
+    transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 45ms ease-out, filter 45ms;
   }
   .cell.filled:active {
+    transition-duration: 45ms;
     transform: translateY(4px);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 0 color-mix(in srgb, var(--key) 50%, black), 0 3px 6px rgba(0, 0, 0, 0.5);
     filter: brightness(1.18);
@@ -512,12 +568,18 @@
     user-select: none;
     -webkit-user-drag: none;
   }
-  .cell.dragging {
-    opacity: 0.35;
+  /* Picked up: above the others, a deeper shadow, and the pointer passes through to the cell below. */
+  .cell.lifted {
+    position: relative;
+    z-index: 2;
+    pointer-events: none;
+    filter: brightness(1.08);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 5px 0 color-mix(in srgb, var(--key) 50%, black), 0 22px 34px rgba(0, 0, 0, 0.6);
   }
+  /* An empty cell the Key would land in. */
   .cell.drop {
-    outline: 2px dashed var(--accent);
-    outline-offset: 3px;
+    border: 1.5px solid var(--accent);
+    background: rgba(61, 220, 132, 0.08);
   }
   .cell.selected {
     outline: 2px solid var(--accent);
