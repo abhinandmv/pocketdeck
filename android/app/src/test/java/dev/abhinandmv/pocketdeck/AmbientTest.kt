@@ -11,7 +11,7 @@ class AmbientTest {
 
     @Test
     fun fixedModesIgnoreTimers() {
-        assertFalse(shouldShowAmbient(auto.copy(mode = DisplayMode.DECK_ONLY), 100 * min, 0, 1))
+        assertFalse(shouldShowAmbient(auto.copy(mode = DisplayMode.DECK_ONLY), 100 * min, 0, 0))
         assertTrue(shouldShowAmbient(auto.copy(mode = DisplayMode.AMBIENT_ONLY), 0, 0, 0))
     }
 
@@ -27,9 +27,9 @@ class AmbientTest {
         assertFalse(shouldShowAmbient(auto, now = 15_000, lastTouch = 1_000, awaySince = 10_000))
         // Away for 10 s and untouched since: Ambient.
         assertTrue(shouldShowAmbient(auto, now = 20_000, lastTouch = 1_000, awaySince = 10_000))
-        // Tapped after it went away: Keys stay until the idle time runs out.
-        assertFalse(shouldShowAmbient(auto, now = 60_000, lastTouch = 30_000, awaySince = 10_000))
-        assertTrue(shouldShowAmbient(auto, now = 30_000 + 5 * min, lastTouch = 30_000, awaySince = 10_000))
+        // A tap doesn't bring the Keys back while it's away, in any mode.
+        assertTrue(shouldShowAmbient(auto, now = 60_000, lastTouch = 30_000, awaySince = 10_000))
+        assertTrue(shouldShowAmbient(auto.copy(mode = DisplayMode.DECK_ONLY), now = 60_000, lastTouch = 30_000, awaySince = 10_000))
     }
 
     @Test

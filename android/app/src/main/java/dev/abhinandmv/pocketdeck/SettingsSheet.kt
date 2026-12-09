@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -32,6 +34,7 @@ fun SettingsSheet(
     /** A newer phone app version, if the computer has one. */
     update: String?,
     onUsb: Boolean,
+    onMode: (DisplayMode) -> Unit,
     onPair: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -46,16 +49,29 @@ fun SettingsSheet(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("This phone", style = MaterialTheme.typography.titleMedium)
-                Hint("Change any of these in PocketDeck on your computer: the phone's page and the Ambient page.")
 
-                Setting(
-                    "Show",
+                // The one setting the phone changes itself; the computer's phone page follows.
+                Text("Show", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((mode, label) in listOf(DisplayMode.AUTO to "Auto", DisplayMode.DECK_ONLY to "Keys only", DisplayMode.AMBIENT_ONLY to "Ambient only")) {
+                        FilterChip(
+                            selected = settings.mode == mode,
+                            onClick = { onMode(mode) },
+                            label = { Text(label) },
+                            // The same green as the computer's choices.
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Color(0xFF3DDC84), selectedLabelColor = Color(0xFF062B16)),
+                        )
+                    }
+                }
+                Hint(
                     when (settings.mode) {
-                        DisplayMode.AUTO -> "Auto: Keys while you use them, Ambient after ${settings.idleMinutes} min untouched or when the computer is away"
-                        DisplayMode.DECK_ONLY -> "Keys only"
-                        DisplayMode.AMBIENT_ONLY -> "Ambient only (tap Ambient to reach this menu)"
+                        DisplayMode.AUTO -> "Keys while you use them; Ambient after ${settings.idleMinutes} min untouched or when the computer is away."
+                        DisplayMode.DECK_ONLY -> "Always the Keys (Ambient still shows while the computer is away)."
+                        DisplayMode.AMBIENT_ONLY -> "Always Ambient. Tap the screen to bring back ⚙ and reach this menu."
                     },
                 )
+                Hint("Pictures, the clock and the rest are set in PocketDeck on your computer.")
+
                 Setting(
                     "Pictures and videos",
                     if (shown == 0) "None yet" else "Showing $shown${librarySize(library)}",

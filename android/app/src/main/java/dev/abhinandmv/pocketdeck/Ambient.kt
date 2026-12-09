@@ -44,6 +44,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.mutableLongStateOf
@@ -184,17 +186,18 @@ data class AmbientSettings(
 
 /**
  * Whether Ambient covers the Keys right now. Times are `SystemClock.elapsedRealtime()` millis;
- * [awaySince] is when the computer went away, or 0 while connected.
+ * [awaySince] is when the computer went away, or 0 while connected (or never paired: then the
+ * Keys screen stays, with its pairing help).
  */
 fun shouldShowAmbient(settings: AmbientSettings, now: Long, lastTouch: Long, awaySince: Long): Boolean =
-    when (settings.mode) {
+    // The computer gone for 10 s: Ambient in every mode. The Keys can't do anything meanwhile.
+    isAway(now, awaySince) || when (settings.mode) {
         DisplayMode.DECK_ONLY -> false
         DisplayMode.AMBIENT_ONLY -> true
-        // Untouched for the idle time, or the computer gone for 10 s with no touch since. A tap
-        // after it went away wakes the Keys (greyed) until the idle time runs out again.
-        DisplayMode.AUTO -> now - lastTouch >= settings.idleMinutes * 60_000L ||
-            (awaySince != 0L && lastTouch < awaySince && now - awaySince >= AWAY_GRACE_MS)
+        DisplayMode.AUTO -> now - lastTouch >= settings.idleMinutes * 60_000L
     }
+
+fun isAway(now: Long, awaySince: Long) = awaySince != 0L && now - awaySince >= AWAY_GRACE_MS
 
 /** Long enough to ride out a USB↔Wi-Fi switch or a PC app restart without flashing Ambient. */
 const val AWAY_GRACE_MS = 10_000L
@@ -243,6 +246,8 @@ fun AmbientScreen(
     val t by drift.animateFloat(0f, 1f, infiniteRepeatable(tween(90_000, easing = LinearEasing), RepeatMode.Reverse), label = "t")
 
     Box(modifier.fillMaxSize().background(Color.Black)) {
+        // Underneath everything: what shows with nothing chosen, or when a file won't load.
+        DefaultWallpaper(t)
         val file = media.getOrNull(index)
         if (file != null) {
             Crossfade(file, label = "media") { shown ->
@@ -280,11 +285,33 @@ fun AmbientScreen(
     }
 }
 
+/**
+ * The built-in wallpaper: soft glows in PocketDeck's colours on graphite, drifting with [t] (the same
+ * slow burn-in drift as the pictures). Drawn, not a file, so no update or lost download can break it.
+ */
+@Composable
+private fun DefaultWallpaper(t: Float) {
+    Canvas(Modifier.fillMaxSize()) {
+        drawRect(Brush.linearGradient(listOf(Color(0xFF0B0D10), Color(0xFF161A21), Color(0xFF0B0D10)), Offset.Zero, Offset(size.width, size.height)))
+        val r = size.minDimension
+        fun glow(color: Color, alpha: Float, x: Float, y: Float, radius: Float) {
+            val center = Offset(size.width * x, size.height * y)
+            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = alpha), Color.Transparent), center, r * radius), r * radius, center)
+        }
+        glow(Color(0xFF3DDC84), 0.20f, 0.22f + 0.08f * t, 0.30f, 0.95f)
+        glow(Color(0xFF4F8CFF), 0.18f, 0.80f - 0.08f * t, 0.78f, 0.85f)
+        glow(Color(0xFFF5B544), 0.08f, 0.62f, 0.08f + 0.10f * t, 0.6f)
+    }
+}
+
 @Composable
 private fun LoopingVideo(file: File, modifier: Modifier) {
     // VideoView letterboxes to keep the video's shape; scale it up so it covers the screen and
     // the edges are cropped instead, like the pictures.
     var cover by remember(file) { mutableFloatStateOf(1f) }
+    // An unplayable file is dropped, so the default wallpaper shows instead of a black video surface.
+    var broken by remember(file) { mutableStateOf(false) }
+    if (broken) return
     BoxWithConstraints(modifier) {
         val screen = constraints.maxWidth.toFloat() / constraints.maxHeight.coerceAtLeast(1)
         AndroidView(
@@ -299,7 +326,7 @@ private fun LoopingVideo(file: File, modifier: Modifier) {
                     }
                     start()
                 }
-                setOnErrorListener { _, _, _ -> true } // an unplayable file just stays dark
+                setOnErrorListener { _, _, _ -> broken = true; true }
                 setVideoPath(file.path)
             }
         },

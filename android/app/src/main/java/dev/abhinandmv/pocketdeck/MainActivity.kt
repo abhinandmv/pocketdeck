@@ -128,7 +128,9 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
             lastTouch = now
         }
         val settings = ambient.value
-        val away = awaySince.longValue
+        // A phone that was never paired keeps the Keys screen: it shows how to pair.
+        val away = if (pairing.agentId != null) awaySince.longValue else 0L
+        val awayNow = isAway(now, away)
         val showAmbient = !showSettings && shouldShowAmbient(settings, now, lastTouch, away)
 
         Box(
@@ -150,14 +152,15 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
             if (showAmbient) {
                 AmbientScreen(
                     selected.value.map { it.file },
-                    settings,
-                    nowPlaying.value,
+                    // With the computer away: always the clock, and no music card (nothing to control).
+                    if (awayNow) settings.copy(clock = true) else settings,
+                    nowPlaying.value.takeIf { connected.value != null },
                     artwork.value,
                     onControl = { link.music(it) },
                     onCardBounds = { cardBounds.value = it },
                     // Takes the waking tap, so it never presses the Key underneath.
                     Modifier.clickable(remember { MutableInteractionSource() }, indication = null) {
-                        if (settings.mode == DisplayMode.AMBIENT_ONLY) gearUntil = SystemClock.elapsedRealtime() + 5_000
+                        if (settings.mode == DisplayMode.AMBIENT_ONLY || awayNow) gearUntil = SystemClock.elapsedRealtime() + 5_000
                     },
                 )
                 if (now < gearUntil) SettingsButton({ showSettings = true }, Modifier.align(Alignment.TopEnd).padding(8.dp))
@@ -171,6 +174,11 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
                 receiving.value,
                 update = latestApp.value?.takeIf { isNewer(it, BuildConfig.VERSION_NAME) },
                 onUsb = connected.value == Link.USB,
+                onMode = { mode ->
+                    // Saved on the phone and reported, so the computer shows it too (and gets it on reconnecting).
+                    ambient.value = ambient.value.copy(mode = mode).also { it.save(this) }
+                    reportLibrary()
+                },
                 onPair = { showSettings = false; scanQr() },
                 onDismiss = { showSettings = false },
             )
