@@ -79,7 +79,51 @@
     return page?.keys.find((k) => k.row === row && k.col === col);
   }
 
+  /** A Key being dragged to another cell: which one, where the press began, and the cell under the pointer. */
+  let drag = $state<{ id: string; x: number; y: number; moved: boolean; over: string | null } | null>(null);
+  let justDropped = false;
+
+  function startDrag(e: PointerEvent, key: Key | undefined) {
+    if (key && e.button === 0) drag = { id: key.id, x: e.clientX, y: e.clientY, moved: false, over: null };
+  }
+
+  function moveDrag(e: PointerEvent) {
+    if (!drag) return;
+    // A few pixels of wobble is still a click.
+    if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+    drag.moved = true;
+    const cell = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-cell]");
+    drag.over = cell?.dataset.cell ?? null;
+  }
+
+  /** Drops the Key on the cell under the pointer: it moves there, swapping places with a Key already there. */
+  function endDrag() {
+    const d = drag;
+    drag = null;
+    if (!d?.moved) return;
+    justDropped = true;
+    setTimeout(() => (justDropped = false));
+    if (!d.over) return;
+    const [row, col] = d.over.split(",").map(Number);
+    const from = page?.keys.find((k) => k.id === d.id);
+    if (!from || (from.row === row && from.col === col)) return;
+    const next = withPage((p) => ({
+      ...p,
+      keys: p.keys.map((k) =>
+        k.id === d.id ? { ...k, row, col } : k.row === row && k.col === col ? { ...k, row: from.row, col: from.col } : k,
+      ),
+    }));
+    // An open form follows its Key; a new Key's form closes if its cell was taken.
+    if (draft) {
+      const moved = next[current].keys.find((k) => k.id === draft?.id);
+      if (moved) draft = { ...draft, row: moved.row, col: moved.col };
+      else if (draft.row === row && draft.col === col) draft = null;
+    }
+    save(next);
+  }
+
   function editCell(row: number, col: number) {
+    if (justDropped) return;
     const existing = keyAt(row, col);
     draft = existing
       ? (structuredClone($state.snapshot(existing)) as Key)
@@ -212,7 +256,7 @@
   }
 </script>
 
-<svelte:window onkeydown={record} />
+<svelte:window onkeydown={record} onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={() => (drag = null)} />
 
 <section>
   <h2>Pages</h2>
@@ -244,12 +288,16 @@
               class="cell"
               class:filled={!!key}
               class:selected={draft?.row === row && draft?.col === col}
+              class:dragging={drag?.moved && drag.id === key?.id}
+              class:drop={drag?.moved && drag.over === `${row},${col}` && drag.id !== key?.id}
+              data-cell="{row},{col}"
               style:--key={key ? keyFace(key.color) : undefined}
+              onpointerdown={(e) => startDrag(e, key)}
               onclick={() => editCell(row, col)}
-              aria-label={key ? `Edit ${key.label || key.icon}` : `Add a Key at row ${row + 1}, column ${col + 1}`}
+              aria-label={key ? `Edit ${key.label || key.icon} (drag to move)` : `Add a Key at row ${row + 1}, column ${col + 1}`}
             >
               {#if key?.image}
-                <img class="icon-img" src={key.image} alt="" />
+                <img class="icon-img" src={key.image} alt="" draggable="false" />
                 <span class="label">{key.label}</span>
               {:else if key}
                 <span class="icon">{toggleIcon[key.action.type] ?? key.icon}</span>
@@ -391,7 +439,7 @@
           </div>
         </form>
       {:else}
-        <p class="muted form">Click a cell to add or edit a Key. Changes go to connected phones straight away.</p>
+        <p class="muted form">Click a cell to add or edit a Key, or drag a Key to move it. Changes go to connected phones straight away.</p>
       {/if}
     </div>
   {/if}
@@ -458,6 +506,18 @@
     transform: translateY(4px);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 0 color-mix(in srgb, var(--key) 50%, black), 0 3px 6px rgba(0, 0, 0, 0.5);
     filter: brightness(1.18);
+  }
+  .cell.filled {
+    cursor: grab;
+    user-select: none;
+    -webkit-user-drag: none;
+  }
+  .cell.dragging {
+    opacity: 0.35;
+  }
+  .cell.drop {
+    outline: 2px dashed var(--accent);
+    outline-offset: 3px;
   }
   .cell.selected {
     outline: 2px solid var(--accent);
