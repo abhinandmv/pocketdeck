@@ -139,6 +139,13 @@ install_phone() {
   done
 }
 
+# Each file's name and API download address, one "name<TAB>url" per line. GitHub lists "url"
+# before "name" in every asset, and may send the JSON on one line (#31), so split it into keys first.
+list_assets() {
+  tr ',{' '\n\n' < "$1" \
+    | awk -F'"' '/^[[:space:]]*"url": *".*\/releases\/assets\// { url = $4 } /^[[:space:]]*"name": *"/ && url != "" { print $4 "\t" url; url = "" }'
+}
+
 main() {
   local os
   os=$(uname -s)
@@ -153,9 +160,7 @@ main() {
     || fail "Couldn't reach GitHub's release list. (While the repository is private, set GITHUB_TOKEN.)"
   VERSION=$(sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' "$WORK/release.json" | head -1)
   [ -n "$VERSION" ] || fail "Couldn't read the latest version."
-  # Each file's name and API download address (GitHub lists "url" before "name" in every asset).
-  awk -F'"' '/"url": ".*\/releases\/assets\// { url = $4 } /"name":/ && url != "" { print $4 "\t" url; url = "" }' \
-    "$WORK/release.json" > "$WORK/assets"
+  list_assets "$WORK/release.json" > "$WORK/assets"
   local sums
   sums=$(awk -F'\t' '$1 == "SHA256SUMS.txt" { print $2 }' "$WORK/assets")
   [ -n "$sums" ] || fail "The latest release has no SHA256SUMS.txt."
@@ -169,4 +174,4 @@ main() {
   say "Done. PocketDeck is running; plug in your phone (with USB debugging on) to connect it."
 }
 
-main "$@"
+[ -n "${POCKETDECK_TEST:-}" ] || main "$@" # the test loads the functions only
