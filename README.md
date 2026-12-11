@@ -84,6 +84,12 @@ PocketDeck isn't signed with a paid Apple or Microsoft certificate, so a downloa
 - **macOS:** if it says PocketDeck can't be opened, go to **System Settings → Privacy & Security** and click **Open Anyway**.
 - **Windows:** if SmartScreen appears, click **More info → Run anyway**.
 
+For Wi-Fi, the phone has to reach PocketDeck on TCP port 47322. If the phone stays on the clock screen (Ambient) and never shows your Keys, it can't connect:
+
+- **Windows:** the first time PocketDeck starts, Windows Firewall asks to let it through. Allow **Private networks**, and make sure your Wi-Fi is set to Private (Settings → Network & internet → Wi-Fi → your network).
+- **Linux:** with ufw or firewalld, open TCP port 47322 for your local network, e.g. `sudo ufw allow from 192.168.0.0/16 to any port 47322 proto tcp`.
+- **USB on Windows:** PocketDeck needs `adb.exe` (`winget install Google.PlatformTools`).
+
 ### Get started
 
 1. With USB debugging on, plug the phone in while PocketDeck runs on the computer. It opens PocketDeck on the phone, pairs and connects within a few seconds.
