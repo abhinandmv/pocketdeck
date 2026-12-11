@@ -65,11 +65,35 @@ fn launch(app: &str) -> Result<(), String> {
         .stderr(Stdio::null())
         .status()
         .map_err(|e| format!("Couldn't launch {app}: {e}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("Couldn't find the app \"{app}\"."))
+    if !status.success() {
+        return Err(format!("Couldn't find the app \"{app}\"."));
     }
+    if cfg!(target_os = "macos") {
+        bring_forward(app);
+    }
+    Ok(())
+}
+
+/// macOS ignores `open -a` from an app that isn't in front (PocketDeck never is), so ask the app
+/// itself, like a Dock click: `reopen` shows a closed window, `activate` brings it forward.
+/// Some apps (Discord) ignore `reopen` while minimised, so un-minimise their windows first.
+fn bring_forward(app: &str) {
+    #[cfg(target_os = "macos")]
+    unminimise(app);
+    let _ = Command::new("osascript")
+        .args([
+            "-e", "on run argv",
+            "-e", "try",
+            "-e", "tell application (item 1 of argv) to reopen",
+            "-e", "end try",
+            "-e", "tell application (item 1 of argv) to activate",
+            "-e", "end run",
+            app,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 fn shell(command: &str) -> Result<(), String> {
@@ -234,3 +258,60 @@ mod tests {
         assert!(key_of("f21").is_none() && key_of("f0").is_none());
     }
 }
+
+/// Un-minimises every window of the running app `app` (a name or an .app path) through
+/// Accessibility, which PocketDeck already has for key presses. Does nothing without it.
+#[cfg(target_os = "macos")]
+fn unminimise(app: &str) {
+    use core_foundation::{
+        array::CFArray,
+        base::{CFType, CFTypeRef, TCFType},
+        boolean::CFBoolean,
+        string::{CFString, CFStringRef},
+    };
+    use objc2_app_kit::NSWorkspace;
+
+    #[link(name = "ApplicationServices", kind = "framework")]
+    unsafe extern "C" {
+        fn AXUIElementCreateApplication(pid: i32) -> CFTypeRef;
+        fn AXUIElementCopyAttributeValue(el: CFTypeRef, attr: CFStringRef, out: *mut CFTypeRef) -> i32;
+        fn AXUIElementSetAttributeValue(el: CFTypeRef, attr: CFStringRef, value: CFTypeRef) -> i32;
+    }
+
+    let wanted = app.trim_end_matches('/');
+    let pid = NSWorkspace::sharedWorkspace()
+        .runningApplications()
+        .iter()
+        .find(|a| {
+            let path = a.bundleURL().and_then(|u| u.path()).map(|p| p.to_string());
+            let name = a.localizedName().map(|n| n.to_string());
+            path.as_deref() == Some(wanted)
+                || name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(wanted))
+                || path.as_deref().and_then(|p| p.rsplit('/').next()).is_some_and(|f| {
+                    f.trim_end_matches(".app").eq_ignore_ascii_case(wanted.trim_end_matches(".app"))
+                })
+        })
+        .map(|a| a.processIdentifier());
+    let Some(pid) = pid else { return };
+
+    unsafe {
+        let el = CFType::wrap_under_create_rule(AXUIElementCreateApplication(pid));
+        let mut out: CFTypeRef = std::ptr::null();
+        let attr = CFString::from_static_string("AXWindows");
+        if AXUIElementCopyAttributeValue(el.as_CFTypeRef(), attr.as_concrete_TypeRef(), &mut out) != 0
+            || out.is_null()
+        {
+            return;
+        }
+        let windows: CFArray<CFType> = CFArray::wrap_under_create_rule(out as _);
+        let minimized = CFString::from_static_string("AXMinimized");
+        for w in windows.iter() {
+            AXUIElementSetAttributeValue(
+                w.as_CFTypeRef(),
+                minimized.as_concrete_TypeRef(),
+                CFBoolean::false_value().as_CFTypeRef(),
+            );
+        }
+    }
+}
+
