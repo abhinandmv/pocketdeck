@@ -33,6 +33,17 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Tag is on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A tag pushes even when the main push is refused, so a tag made on an out-of-date main would
+          # release without what's already on GitHub (v0.2.1's first try). Push main first, then the tag.
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq .status)
+          if [ "$status" != identical ] && [ "$status" != ahead ]; then
+            echo "::error::${GITHUB_REF_NAME} isn't on main ($status). Pull, rebase onto main, push main, then tag again."
+            exit 1
+          fi
       - name: Draft release
         id: release
         env:
