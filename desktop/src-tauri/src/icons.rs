@@ -16,10 +16,14 @@ use ureq::{
 const MAX_PAGE: u64 = 1024 * 1024;
 const MAX_ICON: u64 = 512 * 1024;
 
-/// macOS: asks the system for the icon of an app, given its path or the name `open -a` takes.
+/// Asks the system for the icon of an app, given its path or the name `open -a` (macOS) or
+/// `start` (Windows) takes.
 pub fn app_icon(app: &str) -> Result<String, String> {
+    #[cfg(windows)]
+    return win::app_icon_png(app).map(|png| format!("data:image/png;base64,{}", base64(&png)));
+    #[allow(unreachable_code)]
     if !cfg!(target_os = "macos") {
-        return Err("App icons only work on macOS so far.".into());
+        return Err("App icons only work on macOS and Windows so far.".into());
     }
     // The app name goes in as an argument, never into the script text.
     const SCRIPT: &str = r#"
@@ -43,6 +47,136 @@ pub fn app_icon(app: &str) -> Result<String, String> {
         return Err(format!("Couldn't find an app called \"{app}\"."));
     }
     Ok(format!("data:image/png;base64,{base64}"))
+}
+
+/// Windows hands icons over as premultiplied BGRA; PNG wants straight RGBA. An old icon with
+/// no alpha at all comes back fully transparent, so it's made opaque instead.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn bgra_to_rgba(px: &mut [u8]) {
+    let opaque = px.chunks_exact(4).all(|p| p[3] == 0);
+    for p in px.chunks_exact_mut(4) {
+        p.swap(0, 2);
+        if opaque {
+            p[3] = 255;
+        } else if p[3] > 0 && p[3] < 255 {
+            let a = u16::from(p[3]);
+            for c in &mut p[..3] {
+                *c = (u16::from(*c) * 255 / a).min(255) as u8;
+            }
+        }
+    }
+}
+
+/// Windows: the app's icon as File Explorer shows it, from the Shell.
+#[cfg(windows)]
+mod win {
+    use std::path::Path;
+
+    use windows::{
+        core::{HSTRING, Interface, PCWSTR},
+        Win32::{
+            Foundation::SIZE,
+            Graphics::Gdi::{
+                BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
+                GetObjectW, HGDIOBJ, ReleaseDC,
+            },
+            Storage::FileSystem::SearchPathW,
+            System::{
+                Com::{COINIT_MULTITHREADED, CoInitializeEx},
+                Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
+            },
+            UI::Shell::{IShellItem, IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_ICONONLY},
+        },
+    };
+
+    const SIZE_PX: i32 = 256;
+
+    pub fn app_icon_png(app: &str) -> Result<Vec<u8>, String> {
+        let path = find(app).ok_or_else(|| format!("Couldn't find an app called \"{app}\"."))?;
+        let (w, h, mut px) =
+            icon_pixels(&path).map_err(|e| format!("Couldn't read the icon of \"{app}\" ({e})."))?;
+        super::bgra_to_rgba(&mut px);
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, w, h);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .and_then(|mut wr| wr.write_image_data(&px))
+            .map_err(|e| e.to_string())?;
+        Ok(out)
+    }
+
+    /// A picked file as it is; a typed name the way `start` finds it: App Paths, then PATH.
+    fn find(app: &str) -> Option<String> {
+        if Path::new(app).is_file() {
+            return Some(app.to_string());
+        }
+        let exe = if app.to_lowercase().ends_with(".exe") { app.to_string() } else { format!("{app}.exe") };
+        app_path(&exe).or_else(|| search_path(&exe))
+    }
+
+    /// `HKCU`/`HKLM\…\App Paths\<exe>`, where installers register apps `start` can open by name.
+    fn app_path(exe: &str) -> Option<String> {
+        let key = HSTRING::from(format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}"));
+        [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| {
+            let mut buf = [0u16; 1024];
+            let mut len = (buf.len() * 2) as u32;
+            // SAFETY: buf and len describe a writable buffer of len bytes; REG_EXPAND_SZ is expanded.
+            let ok = unsafe {
+                RegGetValueW(root, &key, PCWSTR::null(), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len))
+            }
+            .is_ok();
+            if !ok {
+                return None;
+            }
+            let s = String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]);
+            let s = s.trim().trim_matches('"').to_string();
+            Path::new(&s).is_file().then_some(s)
+        })
+    }
+
+    fn search_path(exe: &str) -> Option<String> {
+        let mut buf = [0u16; 1024];
+        // SAFETY: buf is a writable buffer; the result is its length in characters (0: not found).
+        let n = unsafe { SearchPathW(PCWSTR::null(), &HSTRING::from(exe), PCWSTR::null(), Some(&mut buf), None) };
+        (n > 0 && (n as usize) < buf.len()).then(|| String::from_utf16_lossy(&buf[..n as usize]))
+    }
+
+    /// The icon at 256 px as top-down BGRA rows, with its width and height.
+    fn icon_pixels(path: &str) -> windows::core::Result<(u32, u32, Vec<u8>)> {
+        // SAFETY: COM and GDI calls with live handles; the bitmap is deleted and the DC released
+        // on every path. COM stays initialized on this blocking-pool thread (see system.rs).
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path), None)?;
+            let bitmap = item
+                .cast::<IShellItemImageFactory>()?
+                .GetImage(SIZE { cx: SIZE_PX, cy: SIZE_PX }, SIIGBF_ICONONLY)?;
+            let mut info = BITMAP::default();
+            GetObjectW(HGDIOBJ(bitmap.0), size_of::<BITMAP>() as i32, Some((&raw mut info).cast()));
+            let (w, h) = (info.bmWidth.max(0) as u32, info.bmHeight.unsigned_abs());
+            let mut header = BITMAPINFO::default();
+            header.bmiHeader = BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w as i32,
+                biHeight: -(h as i32), // negative: rows top to bottom, as PNG has them
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            };
+            let mut px = vec![0u8; (w * h * 4) as usize];
+            let dc = GetDC(None);
+            let rows = GetDIBits(dc, bitmap, 0, h, Some(px.as_mut_ptr().cast()), &mut header, DIB_RGB_COLORS);
+            ReleaseDC(None, dc);
+            let _ = DeleteObject(HGDIOBJ(bitmap.0));
+            if w == 0 || rows != h as i32 {
+                return Err(windows::core::Error::from_thread());
+            }
+            Ok((w, h, px))
+        }
+    }
 }
 
 /// Fetches a site's own icon: the Apple touch icon (big, so sharp on a Key), else the
@@ -337,7 +471,7 @@ mod tests {
         assert!(origin_of("javascript:alert(1)").is_none());
     }
 
-    /// Needs the network and macOS: `cargo test -- --ignored live_icons`.
+    /// Needs the network, and macOS or Windows: `cargo test -- --ignored live_icons`.
     #[test]
     #[ignore]
     fn live_icons() {
@@ -363,6 +497,12 @@ mod tests {
             let by_path = app_icon("/System/Applications/Utilities/Terminal.app").unwrap();
             assert!(by_path.starts_with("data:image/png;base64,iVBOR"));
             assert!(app_icon("/nope/Missing.app").is_err());
+        }
+        if cfg!(windows) {
+            // By name (found on PATH, as `start` finds it) and by path, exe and shortcut alike.
+            assert!(app_icon("notepad").unwrap().starts_with("data:image/png;base64,iVBOR"));
+            assert!(app_icon(r"C:\Windows\explorer.exe").unwrap().starts_with("data:image/png;base64,iVBOR"));
+            assert!(app_icon("No Such App 123").is_err());
         }
     }
 
@@ -433,6 +573,18 @@ mod tests {
                 "{url} typed as local should be tried: {err}"
             );
         }
+    }
+
+    #[test]
+    fn windows_icon_pixels_become_straight_rgba() {
+        // Premultiplied half-transparent blue (B=100, A=128) and an opaque red, as Windows gives them.
+        let mut px = vec![100, 0, 0, 128, 0, 0, 255, 255];
+        bgra_to_rgba(&mut px);
+        assert_eq!(px, [0, 0, 199, 128, 255, 0, 0, 255]);
+        // An old icon with no alpha at all is shown opaque, not invisible.
+        let mut old = vec![10, 20, 30, 0, 40, 50, 60, 0];
+        bgra_to_rgba(&mut old);
+        assert_eq!(old, [30, 20, 10, 255, 60, 50, 40, 255]);
     }
 
     #[test]
