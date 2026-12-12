@@ -34,7 +34,18 @@ class Pairing(context: Context) {
 
     fun canTry(link: Link): Boolean = when (link) {
         Link.USB -> token != null || pendingCode(Link.USB) != null
-        Link.WIFI -> fingerprint != null && host != null && wifiPort > 0 && (token != null || pendingCode(Link.WIFI) != null)
+        Link.WIFI -> wifiTarget() != null && (token != null || pendingCode(Link.WIFI) != null)
+    }
+
+    data class WifiTarget(val host: String, val port: Int, val fingerprint: String)
+
+    /** Where Wi-Fi connects: a scanned QR code's computer while its code waits, otherwise the active one. */
+    fun wifiTarget(): WifiTarget? {
+        val qr = pendingCode(Link.WIFI) != null
+        val host = if (qr) prefs.getString("qr-host", null) else host
+        val port = if (qr) prefs.getInt("qr-wifiPort", 0) else wifiPort
+        val fingerprint = if (qr) prefs.getString("qr-fingerprint", null) else fingerprint
+        return if (host != null && port > 0 && fingerprint != null) WifiTarget(host, port, fingerprint) else null
     }
 
     /**
@@ -75,10 +86,10 @@ class Pairing(context: Context) {
         if (!isHex(agentId, 16) || !isIpv4(host) || port == null || port !in 1..65535 ||
             !isHex(fingerprint, 64) || !isHex(code, 32)
         ) return false
-        switchTo(agentId!!) // keeps the computer this Deck was paired with until now
+        // Set aside until the pairing succeeds (savePaired): a bad or expired code leaves the active computer alone.
         prefs.edit()
-            .putString("agentId", agentId).putString("host", host).putInt("wifiPort", port)
-            .putString("fingerprint", fingerprint).putString("code-wifi", code)
+            .putString("qr-agentId", agentId).putString("qr-host", host).putInt("qr-wifiPort", port)
+            .putString("qr-fingerprint", fingerprint).putString("code-wifi", code)
             .apply()
         return true
     }
@@ -92,8 +103,10 @@ class Pairing(context: Context) {
         if (!isHex(token, 64) || !isHex(agentId, 16) || !isHex(fingerprint, 64) || port !in 1..65535) return false
         // The certificate must be the one that came by another way than this socket: over adb for
         // USB, from the QR code for Wi-Fi. Whatever answers on the port can't choose its own.
-        val expected = if (link == Link.USB) prefs.getString("usbFingerprint", null) else this.fingerprint.takeIf { agentId == this.agentId }
+        val expected = if (link == Link.USB) prefs.getString("usbFingerprint", null)
+        else prefs.getString("qr-fingerprint", null).takeIf { agentId == prefs.getString("qr-agentId", null) }
         if (!accepts(expected, fingerprint)) return false
+        val qrHost = prefs.getString("qr-host", null).takeIf { link == Link.WIFI }
         // The other computers' pairings are kept, so plugging back into one needs no new pairing.
         switchTo(agentId)
         val name = msg.optString("computer").filter { !it.isISOControl() }.take(60)
@@ -101,7 +114,8 @@ class Pairing(context: Context) {
             .putString("deckToken", token).putString("agentId", agentId)
             .putString("fingerprint", fingerprint).putInt("wifiPort", port)
             .putString("agentName", name.ifEmpty { null })
-        msg.optString("host").takeIf { isIpv4(it) }?.let { edit.putString("host", it) }
+        (msg.optString("host").takeIf { isIpv4(it) } ?: qrHost)?.let { edit.putString("host", it) }
+        if (link == Link.WIFI) edit.remove("qr-agentId").remove("qr-host").remove("qr-wifiPort").remove("qr-fingerprint")
         edit.apply()
         return true
     }
@@ -131,15 +145,17 @@ class Pairing(context: Context) {
             .apply()
     }
 
-    /** [agentId] is the one in the Agent's challenge. */
-    fun helloOrPair(link: Link, nonce: String, name: String, agentId: String): String? {
+    /**
+     * Never switches computers on what the other end says: over USB it can't prove who it is, and with no
+     * cable in, any app on the phone can answer on the USB port. Plugging in switches instead: the computer
+     * sends a fresh code over adb each time, and [savePaired] checks it against the adb-delivered fingerprint.
+     */
+    fun helloOrPair(link: Link, nonce: String, name: String): String? {
         val code = takeCode(link)
         val msg = JSONObject().put("deckId", deckId)
         return if (code != null) {
             msg.put("type", "pair").put("code", code).put("name", name).toString()
         } else {
-            // Plugged back into another computer this Deck paired with: answer with that pairing.
-            if (link == Link.USB && agentId != this.agentId && saved(agentId) != null) switchTo(agentId)
             val token = token ?: return null
             msg.put("type", "hello").put("proof", proof(token, link, nonce)).toString()
         }
@@ -171,7 +187,7 @@ fun ByteArray.toHex() = joinToString("") { "%02x".format(it) }
  * Takes the USB pairing code and the computer's certificate fingerprint from adb:
  * `adb shell content insert --uri content://dev.abhinandmv.pocketdeck.usb/code --bind code:s:<hex> --bind fp:s:<hex>`.
  * The manifest guards it with android.permission.DUMP, which the adb shell holds and no installed app can get,
- * so another app on the phone can't hand this Deck a computer to trust. (Same approach as PhoneBox's UsbKeyProvider.)
+ * so another app on the phone can't hand this Deck a computer to trust.
  */
 class UsbCodeProvider : ContentProvider() {
     override fun onCreate(): Boolean = true

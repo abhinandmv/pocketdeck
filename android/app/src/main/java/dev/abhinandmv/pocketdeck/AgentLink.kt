@@ -128,8 +128,9 @@ class AgentLink(
             http = client
             request = Request.Builder().url("ws://127.0.0.1:47321").build()
         } else {
-            http = pinned(client, pairing.fingerprint ?: return failed(link))
-            request = Request.Builder().url("wss://${pairing.host}:${pairing.wifiPort}").build()
+            val target = pairing.wifiTarget() ?: return failed(link)
+            http = pinned(client, target.fingerprint)
+            request = Request.Builder().url("wss://${target.host}:${target.port}").build()
         }
         socket = http.newWebSocket(request, object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -158,14 +159,14 @@ class AgentLink(
         when (msg.optString("type")) {
             "challenge" -> {
                 if (pairing.pendingCode(link) != null) pairingOn = webSocket
-                val reply = pairing.helloOrPair(link, msg.optString("nonce"), Build.MODEL, msg.optString("agentId"))
+                val reply = pairing.helloOrPair(link, msg.optString("nonce"), Build.MODEL)
                 if (reply == null) webSocket.close(1000, null) else webSocket.send(reply)
             }
             "paired" -> {
                 // Unasked-for or mismatched answers could swap this Deck's trust anchor: refuse them.
                 val asked = pairingOn === webSocket
                 pairingOn = null
-                if (!asked || !pairing.savePaired(msg, link))webSocket.close(1000, null)
+                if (!asked || !pairing.savePaired(msg, link)) webSocket.close(1000, null)
             }
             "pages" -> {
                 events.pages(text)
