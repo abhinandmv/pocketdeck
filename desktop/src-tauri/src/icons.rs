@@ -219,6 +219,8 @@ pub fn image_data_url(url: &str) -> Result<String, String> {
     Ok(format!("data:{kind};base64,{}", base64(&bytes)))
 }
 
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+
 pub(crate) fn client(public_only: bool) -> ureq::Agent {
     client_with_timeout(public_only, Duration::from_secs(6))
 }
@@ -233,6 +235,9 @@ pub(crate) fn client_with_timeout(public_only: bool, timeout: Duration) -> ureq:
     let config = ureq::Agent::config_builder()
         .tls_config(tls)
         .timeout_global(Some(timeout))
+        // Shared out over the host's addresses (about half to the first), so one dead GitHub
+        // address costs seconds, not half of a 10-minute download (#32).
+        .timeout_connect(Some(CONNECT_TIMEOUT))
         .max_redirects(5)
         // Never through a proxy: the Guard would then check the proxy's address, not the
         // site's, and the proxy would connect anywhere (#1). Icons are skipped on proxy-only networks.
@@ -439,6 +444,13 @@ pub fn base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn downloads_give_up_on_a_dead_address_quickly() {
+        let agent = client_with_timeout(false, Duration::from_secs(600));
+        assert_eq!(agent.config().timeouts().connect, Some(CONNECT_TIMEOUT));
+        assert!(CONNECT_TIMEOUT <= Duration::from_secs(30));
+    }
 
     #[test]
     fn finds_icon_links_touch_first() {
