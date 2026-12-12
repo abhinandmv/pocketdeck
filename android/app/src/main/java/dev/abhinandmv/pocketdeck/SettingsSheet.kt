@@ -1,28 +1,57 @@
 package dev.abhinandmv.pocketdeck
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+
+// The computer app's palette: near-black panels, one green for "on".
+private val SheetColor = Color(0xFF111418)
+private val CardColor = Color(0xFF1A1E24)
+private val Green = Color(0xFF3DDC84)
+private val OnGreen = Color(0xFF062B16)
+private val SoftText = Color(0xFF9AA3AD)
+private val FaintText = Color(0xFF6B737C)
 
 /**
  * The ⚙ sheet: what this phone is set to (read-only: everything is changed in PocketDeck on the
- * computer), plus pairing, which has to happen on the phone.
+ * computer), plus the two things done on the phone: Show mode and pairing. Two columns on a
+ * landscape phone, so it fits without scrolling there.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -41,94 +70,171 @@ fun SettingsSheet(
     onComputer: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    MaterialTheme(colorScheme = darkColorScheme()) {
+    MaterialTheme(colorScheme = darkColorScheme(primary = Green, onPrimary = OnGreen, surface = SheetColor)) {
+        // No dragging the sheet itself: its drag took swipes meant for scrolling (#36), and an upward
+        // swipe could close it. Tap outside, Back or Close shuts it.
         ModalBottomSheet(
             onDismiss,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = Color(0xFF15181D),
+            containerColor = SheetColor,
+            sheetMaxWidth = 880.dp,
+            sheetGesturesEnabled = false,
+            dragHandle = null,
         ) {
             Column(
-                Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("This phone", style = MaterialTheme.typography.titleMedium)
-
-                // The one setting the phone changes itself; the computer's phone page follows.
-                Text("Show", style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((mode, label) in listOf(DisplayMode.AUTO to "Auto", DisplayMode.DECK_ONLY to "Keys only", DisplayMode.AMBIENT_ONLY to "Ambient only")) {
-                        FilterChip(
-                            selected = settings.mode == mode,
-                            onClick = { onMode(mode) },
-                            label = { Text(label) },
-                            // The same green as the computer's choices.
-                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Color(0xFF3DDC84), selectedLabelColor = Color(0xFF062B16)),
-                        )
-                    }
-                }
-                Hint(
-                    when (settings.mode) {
-                        DisplayMode.AUTO -> "Keys while you use them; Ambient after ${settings.idleMinutes} min untouched or when the computer is away."
-                        DisplayMode.DECK_ONLY -> "Always the Keys (Ambient still shows while the computer is away)."
-                        DisplayMode.AMBIENT_ONLY -> "Always Ambient. Tap the screen to bring back ⚙ and reach this menu."
-                    },
-                )
-                Hint("Pictures, the clock and the rest are set in PocketDeck on your computer.")
-
-                Setting(
-                    "Pictures and videos",
-                    if (shown == 0) "None yet" else "Showing $shown${librarySize(library)}",
-                )
-                if (receiving != null) Text("Receiving from your computer… $receiving%")
-                if (shown > 1) {
-                    Setting(
-                        "Change picture",
-                        when (val s = settings.rotateSeconds) {
-                            0 -> "Never: keeps the first one on screen"
-                            in 1..59 -> "Every $s s"
-                            else -> "Every ${s / 60} min"
-                        },
-                    )
-                }
-                Setting(
-                    "On Ambient",
-                    settings.overlay.label + if (settings.clock) " · ${settings.clockStyle.label} clock" else "",
-                )
-                Setting(
-                    "App",
-                    BuildConfig.VERSION_NAME + when {
-                        update == null -> ""
-                        onUsb -> "  ·  $update ↑ (update from PocketDeck on your computer)"
-                        else -> "  ·  $update ↑ (plug in USB to update)"
-                    },
-                )
-
-                if (computers.size > 1) {
-                    Text("Computers", style = MaterialTheme.typography.titleSmall)
-                    for (c in computers) {
-                        when {
-                            c.active -> Setting(c.name, "In use")
-                            // Over USB the phone always uses the computer it's plugged into: switching would only bounce back.
-                            onUsb -> Setting(c.name, "Unplug USB to switch")
-                            else -> TextButton(onClick = { onComputer(c.id) }) { Text("Switch to ${c.name}") }
+                Spacer(Modifier.size(4.dp))
+                Header(update, onUsb, onDismiss)
+                BoxWithConstraints {
+                    val display = @Composable { DisplayCard(settings, library, shown, receiving, onMode) }
+                    val connect = @Composable { ComputersCard(computers, onUsb, onComputer, onPair) }
+                    if (maxWidth >= 560.dp) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Box(Modifier.weight(1f)) { display() }
+                            Box(Modifier.weight(1f)) { connect() }
                         }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) { display(); connect() }
                     }
-                    Hint("Plugging in USB always switches to that computer.")
                 }
-
-                TextButton(onClick = onPair) { Text("Pair with a computer over Wi-Fi") }
             }
         }
     }
 }
 
-/** One read-only line: its name, then its value. */
 @Composable
-private fun Setting(name: String, value: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(name, style = MaterialTheme.typography.titleSmall)
-        Text(value, color = Color.LightGray, style = MaterialTheme.typography.bodyMedium)
+private fun Header(update: String?, onUsb: Boolean, onClose: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("This phone", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text("Everything else is set in PocketDeck on your computer.", color = SoftText, style = MaterialTheme.typography.bodySmall)
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text("App ${BuildConfig.VERSION_NAME}", color = SoftText, style = MaterialTheme.typography.labelLarge)
+            if (update != null) {
+                Pill("$update available", Green, OnGreen)
+                Text(if (onUsb) "Update from PocketDeck on your computer" else "Plug in USB to update", color = FaintText, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+        TextButton(onClick = onClose) { Text("Close", color = Green) }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DisplayCard(
+    settings: AmbientSettings,
+    library: List<MediaLibrary.Item>,
+    shown: Int,
+    receiving: Int?,
+    onMode: (DisplayMode) -> Unit,
+) = Card("Display") {
+    val modes = listOf(DisplayMode.AUTO to "Auto", DisplayMode.DECK_ONLY to "Keys only", DisplayMode.AMBIENT_ONLY to "Ambient only")
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        modes.forEachIndexed { i, (mode, label) ->
+            SegmentedButton(
+                selected = settings.mode == mode,
+                onClick = { onMode(mode) },
+                shape = SegmentedButtonDefaults.itemShape(i, modes.size),
+                // The same green as the computer's choices.
+                colors = SegmentedButtonDefaults.colors(activeContainerColor = Green, activeContentColor = OnGreen),
+                icon = {},
+                label = { Text(label, maxLines = 1) },
+            )
+        }
+    }
+    Text(
+        when (settings.mode) {
+            DisplayMode.AUTO -> "Keys while you use them; Ambient after ${settings.idleMinutes} min untouched or when the computer is away."
+            DisplayMode.DECK_ONLY -> "Always the Keys. Ambient still shows while the computer is away."
+            DisplayMode.AMBIENT_ONLY -> "Always Ambient. Tap the screen to bring back ⚙."
+        },
+        color = FaintText,
+        style = MaterialTheme.typography.bodySmall,
+    )
+    Spacer(Modifier.size(2.dp))
+    Line("Pictures and videos", if (shown == 0) "None yet" else "$shown${librarySize(library)}")
+    if (receiving != null) {
+        Text("Receiving from your computer… $receiving%", color = SoftText, style = MaterialTheme.typography.bodySmall)
+        LinearProgressIndicator(progress = { receiving / 100f }, Modifier.fillMaxWidth(), color = Green)
+    }
+    if (shown > 1) {
+        Line(
+            "Change picture",
+            when (val s = settings.rotateSeconds) {
+                0 -> "Never"
+                in 1..59 -> "Every $s s"
+                else -> "Every ${s / 60} min"
+            },
+        )
+    }
+    Line("On Ambient", settings.overlay.label + if (settings.clock) " · ${settings.clockStyle.label} clock" else "", last = true)
+}
+
+@Composable
+private fun ComputersCard(
+    computers: List<Pairing.Computer>,
+    onUsb: Boolean,
+    onComputer: (String) -> Unit,
+    onPair: () -> Unit,
+) = Card("Computers") {
+    if (computers.isEmpty()) {
+        Text("Not paired yet. Plug in USB, or pair over Wi-Fi.", color = SoftText, style = MaterialTheme.typography.bodyMedium)
+    }
+    for (c in computers) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).background(if (c.active) Green else FaintText, CircleShape))
+            Spacer(Modifier.width(10.dp))
+            Text(c.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            when {
+                c.active -> Pill("In use", Green.copy(alpha = 0.16f), Green)
+                // Over USB the phone always uses the computer it's plugged into: switching would only bounce back.
+                onUsb -> Text("Unplug USB to switch", color = FaintText, style = MaterialTheme.typography.labelMedium)
+                else -> OutlinedButton(onClick = { onComputer(c.id) }, contentPadding = ButtonDefaults.TextButtonContentPadding) { Text("Switch") }
+            }
+        }
+    }
+    if (computers.size > 1) Text("Plugging in USB always switches to that computer.", color = FaintText, style = MaterialTheme.typography.bodySmall)
+    FilledTonalButton(
+        onClick = onPair,
+        Modifier.fillMaxWidth(),
+        colors = ButtonDefaults.filledTonalButtonColors(containerColor = Green.copy(alpha = 0.14f), contentColor = Green),
+    ) { Text("Pair with a computer over Wi-Fi") }
+}
+
+/** A rounded panel with a small title. */
+@Composable
+private fun Card(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Surface(color = CardColor, shape = RoundedCornerShape(16.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title.uppercase(), color = FaintText, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+            content()
+        }
+    }
+}
+
+/** One read-only line: its name on the left, its value on the right. */
+@Composable
+private fun Line(name: String, value: String, last: Boolean = false) {
+    Column {
+        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Text(value, color = SoftText, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (!last) HorizontalDivider(Modifier.padding(top = 4.dp), color = Color.White.copy(alpha = 0.06f))
+    }
+}
+
+@Composable
+private fun Pill(text: String, background: Color, color: Color) {
+    Text(
+        text,
+        Modifier.background(background, RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 3.dp),
+        color = color,
+        style = MaterialTheme.typography.labelMedium,
+    )
 }
 
 /** Whether version [a] is newer than [b] ("0.2.0" > "0.1.9"). Unreadable counts as not newer. */
@@ -146,5 +252,3 @@ private fun librarySize(library: List<MediaLibrary.Item>): String {
     return if (mb < 10) " (%.1f MB)".format(mb) else " (%.0f MB)".format(mb)
 }
 
-@Composable
-private fun Hint(text: String) = Text(text, color = Color.Gray, style = MaterialTheme.typography.bodySmall)
