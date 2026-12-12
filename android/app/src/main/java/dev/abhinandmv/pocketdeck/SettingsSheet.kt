@@ -106,7 +106,12 @@ fun SettingsSheet(
                 if (computers.size > 1) {
                     Text("Computers", style = MaterialTheme.typography.titleSmall)
                     for (c in computers) {
-                        if (c.active) Setting(c.name, "In use") else TextButton(onClick = { onComputer(c.id) }) { Text("Switch to ${c.name}") }
+                        when {
+                            c.active -> Setting(c.name, "In use")
+                            // Over USB the phone always uses the computer it's plugged into: switching would only bounce back.
+                            onUsb -> Setting(c.name, "Unplug USB to switch")
+                            else -> TextButton(onClick = { onComputer(c.id) }) { Text("Switch to ${c.name}") }
+                        }
                     }
                     Hint("Plugging in USB always switches to that computer.")
                 }
