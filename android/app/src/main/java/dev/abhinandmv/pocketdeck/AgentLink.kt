@@ -158,14 +158,14 @@ class AgentLink(
         when (msg.optString("type")) {
             "challenge" -> {
                 if (pairing.pendingCode(link) != null) pairingOn = webSocket
-                val reply = pairing.helloOrPair(link, msg.optString("nonce"), Build.MODEL)
+                val reply = pairing.helloOrPair(link, msg.optString("nonce"), Build.MODEL, msg.optString("agentId"))
                 if (reply == null) webSocket.close(1000, null) else webSocket.send(reply)
             }
             "paired" -> {
                 // Unasked-for or mismatched answers could swap this Deck's trust anchor: refuse them.
                 val asked = pairingOn === webSocket
                 pairingOn = null
-                if (!asked || !pairing.savePaired(msg)) webSocket.close(1000, null)
+                if (!asked || !pairing.savePaired(msg, link))webSocket.close(1000, null)
             }
             "pages" -> {
                 events.pages(text)

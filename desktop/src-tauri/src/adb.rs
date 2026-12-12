@@ -27,6 +27,7 @@ use crate::{
 };
 
 const DECK_ACTIVITY: &str = "dev.abhinandmv.pocketdeck/.MainActivity";
+const DECK_PROVIDER: &str = "dev.abhinandmv.pocketdeck.usb";
 
 pub async fn watch(app: AppHandle, agent: Arc<Agent>) {
     let adb = find_adb();
@@ -82,7 +83,7 @@ fn tick(adb: &Path, agent: &Agent, prev: BTreeSet<String>) -> Result<BTreeSet<St
         }
         if !prev.contains(serial) {
             // Brings the Deck app to the front with a one-time USB pairing code.
-            open_deck(adb, serial, &agent.issue_code(Link::Usb));
+            open_deck(adb, serial, &agent.issue_code(Link::Usb), &agent.fingerprint);
         }
         now.insert(serial.to_string());
     }
@@ -91,8 +92,12 @@ fn tick(adb: &Path, agent: &Agent, prev: BTreeSet<String>) -> Result<BTreeSet<St
 
 /// The code goes in on stdin, not as an argument: other accounts on this computer can read
 /// any process's command line. (On the phone, apps can't see other processes' arguments.)
-pub fn open_deck(adb: &Path, serial: &str, code: &str) {
-    let script = format!(r#"read -r c; am start -n {DECK_ACTIVITY} --es code "$c""#);
+/// The code and this computer's fingerprint go through the app's adb-only provider, so the phone
+/// knows which certificate to trust; the intent's `code` extra is for phone apps from before it.
+pub fn open_deck(adb: &Path, serial: &str, code: &str, fingerprint: &str) {
+    let script = format!(
+        r#"read -r c; read -r f; content insert --uri content://{DECK_PROVIDER}/code --bind code:s:"$c" --bind fp:s:"$f"; am start -n {DECK_ACTIVITY} --es code "$c""#
+    );
     let child = hidden(adb)
         .args(["-s", serial, "shell", &script])
         .stdin(Stdio::piped())
@@ -101,7 +106,7 @@ pub fn open_deck(adb: &Path, serial: &str, code: &str) {
         .spawn();
     if let Ok(mut child) = child {
         if let Some(mut stdin) = child.stdin.take() {
-            let _ = writeln!(stdin, "{code}");
+            let _ = writeln!(stdin, "{code}\n{fingerprint}");
         } // stdin closes here, so `read` returns
         let _ = child.wait();
     }
