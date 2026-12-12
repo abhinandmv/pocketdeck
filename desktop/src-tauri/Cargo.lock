@@ -844,6 +844,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "ureq",
+ "windows 0.62.2",
 ]
 
 [[package]]

@@ -51,6 +51,10 @@ strip = true
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
 
+[target.'cfg(windows)'.dependencies]
+# Core Audio, for the Mic and Sound mute Keys (system.rs).
+windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3", features = ["NSWorkspace", "NSRunningApplication"] }
 objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSArray"] }
