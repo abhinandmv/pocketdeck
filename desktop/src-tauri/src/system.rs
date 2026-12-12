@@ -1,4 +1,4 @@
-//! Mic and speaker mute: the two system toggles a Key can show live. macOS only for now.
+//! Mic and speaker mute: the two system toggles a Key can show live. macOS and Windows.
 
 use std::{fs, path::Path, process::Command, sync::Mutex};
 
@@ -19,6 +19,13 @@ const DEFAULT_MIC_LEVEL: u8 = 75;
 
 /// Reads the current state, or None where this isn't supported.
 pub fn read() -> Option<Muted> {
+    #[cfg(windows)]
+    return Some(Muted {
+        // No microphone (or no speaker) reads as not muted, as on macOS.
+        mic: win::muted(win::Device::Mic).unwrap_or(false),
+        speaker: win::muted(win::Device::Speaker).unwrap_or(false),
+    });
+    #[allow(unreachable_code)]
     if !cfg!(target_os = "macos") {
         return None;
     }
@@ -46,13 +53,23 @@ fn parse(settings: &str) -> Muted {
 pub fn toggle_speaker() -> Result<(), String> {
     supported()?;
     let _one_at_a_time = TOGGLING.lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(windows)]
+    return win::toggle(win::Device::Speaker);
+    #[allow(unreachable_code)]
     osascript("set volume output muted not (output muted of (get volume settings))").map(|_| ())
 }
 
 /// Muting saves the current input level in `dir` and sets it to 0; unmuting puts it back.
+/// On Windows the microphone has a real mute switch, so `dir` isn't used there.
 pub fn toggle_mic(dir: &Path) -> Result<(), String> {
     supported()?;
     let _one_at_a_time = TOGGLING.lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(windows)]
+    return {
+        let _ = dir;
+        win::toggle(win::Device::Mic)
+    };
+    #[allow(unreachable_code)]
     let saved = dir.join("mic-level");
     let level: u8 = osascript("input volume of (get volume settings)")?
         .trim()
@@ -72,10 +89,60 @@ pub fn toggle_mic(dir: &Path) -> Result<(), String> {
 }
 
 fn supported() -> Result<(), String> {
-    if cfg!(target_os = "macos") {
+    if cfg!(any(target_os = "macos", windows)) {
         Ok(())
     } else {
-        Err("Mute Keys only work on macOS so far.".into())
+        Err("Mute Keys only work on macOS and Windows so far.".into())
+    }
+}
+
+/// The default speaker and microphone's mute switches, through Core Audio.
+#[cfg(windows)]
+mod win {
+    use windows::Win32::Media::Audio::{
+        eCapture, eConsole, eRender, Endpoints::IAudioEndpointVolume, IMMDeviceEnumerator, MMDeviceEnumerator,
+    };
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+
+    #[derive(Clone, Copy)]
+    pub enum Device {
+        Speaker,
+        Mic,
+    }
+
+    /// Looked up on every call: the default device changes when headphones or a headset come and go.
+    fn volume(device: Device) -> windows::core::Result<IAudioEndpointVolume> {
+        let flow = match device {
+            Device::Speaker => eRender,
+            Device::Mic => eCapture,
+        };
+        // SAFETY: plain COM calls. These run on blocking-pool threads, which nothing else initializes
+        // COM on; joining the multithreaded apartment again is a no-op, and it is never left.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            devices.GetDefaultAudioEndpoint(flow, eConsole)?.Activate(CLSCTX_ALL, None)
+        }
+    }
+
+    /// None when there's no such device.
+    pub fn muted(device: Device) -> Option<bool> {
+        let v = volume(device).ok()?;
+        // SAFETY: a COM call on a live interface.
+        unsafe { v.GetMute() }.ok().map(|m| m.as_bool())
+    }
+
+    pub fn toggle(device: Device) -> Result<(), String> {
+        let what = match device {
+            Device::Speaker => "speaker",
+            Device::Mic => "microphone",
+        };
+        let v = volume(device).map_err(|e| format!("No {what} found ({e})."))?;
+        // SAFETY: COM calls on a live interface; a null event context is allowed.
+        unsafe {
+            let muted = v.GetMute().map_err(|e| e.to_string())?.as_bool();
+            v.SetMute(!muted, std::ptr::null()).map_err(|e| format!("Windows refused: {e}"))
+        }
     }
 }
 

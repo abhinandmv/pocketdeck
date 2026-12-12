@@ -828,6 +828,7 @@ dependencies = [
  "mdns-sd",
  "objc2-app-kit",
  "objc2-foundation",
+ "png",
  "qrcode",
  "rcgen",
  "serde",
@@ -844,6 +845,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "ureq",
+ "windows 0.62.2",
 ]
 
 [[package]]

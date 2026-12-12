@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PocketDeck installer for macOS and Linux:
+# PocketDeck installer for macOS (Linux too, once its build is switched back on):
 #
 #   curl -fsSL https://raw.githubusercontent.com/abhinandmv/pocketdeck/main/install.sh | bash
 #
@@ -149,7 +149,8 @@ list_assets() {
 main() {
   local os
   os=$(uname -s)
-  [ "$os" = Darwin ] || [ "$os" = Linux ] || fail "This installer is for macOS and Linux. On Windows, use install.ps1 (see the README)."
+  [ "$os" = Linux ] && fail "There's no Linux version of PocketDeck yet (it isn't built until it's been tested)."
+  [ "$os" = Darwin ] || fail "This installer is for macOS. On Windows, use install.ps1 (see the README)."
   command -v curl >/dev/null || fail "curl is needed."
 
   WORK=$(mktemp -d)

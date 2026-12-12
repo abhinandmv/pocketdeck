@@ -28,7 +28,7 @@ Programmable keys over USB or Wi-Fi, and a live wallpaper with a clock and now p
 
 Turn on **Developer options → USB debugging** on the phone ([how](https://developer.android.com/studio/debug/dev-options)), plug it in, then run one command.
 
-**macOS and Linux** (Terminal):
+**macOS** (Terminal):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/abhinandmv/pocketdeck/main/install.sh | bash
@@ -52,7 +52,7 @@ that turns my old Android phone into a Stream Deck-style key panel for my comput
 
 1. Read the Install section of the README first: https://github.com/abhinandmv/pocketdeck#install
 2. Check which operating system I'm on and run the official installer for it (install.sh on
-   macOS or Linux, install.ps1 on Windows). Show me the command before running it.
+   macOS, install.ps1 on Windows; there's no Linux version yet). Show me the command before running it.
 3. Walk me through turning on Developer options and USB debugging on my phone (on Xiaomi
    phones also "Install via USB"), then plugging it in.
 4. If the installer can't find adb, help me install Android SDK platform-tools, or tell me
@@ -64,7 +64,7 @@ Only download PocketDeck from github.com/abhinandmv/pocketdeck. Don't turn off a
 features, and ask me before changing system settings.
 ```
 
-> **Tested on macOS and Android only.** The Windows and Linux apps and the Windows installer are built with every release but haven't been tried on real machines yet. If you use them, please [open an issue](https://github.com/abhinandmv/pocketdeck/issues) with what works and what doesn't.
+> **macOS, Windows and Android.** There's no Linux version for now: it isn't built until it's been tested on a real machine. If something doesn't work, please [open an issue](https://github.com/abhinandmv/pocketdeck/issues).
 
 ### Or download the files yourself
 
@@ -74,7 +74,6 @@ From the [Releases page](https://github.com/abhinandmv/pocketdeck/releases/lates
 |---|---|---|
 | **macOS** (Apple silicon / Intel) | `PocketDeck_…_aarch64.dmg` / `…_x64.dmg` | Open the disk image and drag PocketDeck to Applications |
 | **Windows** | `PocketDeck_…_x64-setup.exe` | Run the installer |
-| **Linux** | `.AppImage`, `.deb` or `.rpm` | Install it the way your distribution does |
 | **Android** 7+ | `PocketDeck-….apk` | Open it on the phone and allow installing from your browser or file manager |
 
 `SHA256SUMS.txt` on the same page lets you check the downloads.
@@ -83,6 +82,11 @@ PocketDeck isn't signed with a paid Apple or Microsoft certificate, so a downloa
 
 - **macOS:** if it says PocketDeck can't be opened, go to **System Settings → Privacy & Security** and click **Open Anyway**.
 - **Windows:** if SmartScreen appears, click **More info → Run anyway**.
+
+For Wi-Fi, the phone has to reach PocketDeck on TCP port 47322. If the phone stays on the clock screen (Ambient) and never shows your Keys, it can't connect:
+
+- **Windows:** the first time PocketDeck starts, Windows Firewall asks to let it through. Allow **Private networks**, and make sure your Wi-Fi is set to Private (Settings → Network & internet → Wi-Fi → your network).
+- **USB on Windows:** PocketDeck needs `adb.exe` (`winget install Google.PlatformTools`).
 
 ### Get started
 
@@ -171,7 +175,7 @@ Read [CONTEXT.md](CONTEXT.md) for the vocabulary and [docs/adr/](docs/adr/) for 
 1. Raise the version in `desktop/src-tauri/Cargo.toml` (the only place it's set; the phone app follows it) and commit.
 2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
 
-The [Release workflow](.github/workflows/release.yml) builds the phone app and the desktop app for macOS (Apple silicon and Intel), Windows and Linux, signs them, and publishes them as a GitHub Release with checksums. It needs these repository secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD`. Keep a backup of the keys: installed copies only update to apps signed with the same keys.
+The [Release workflow](.github/workflows/release.yml) builds the phone app and the desktop app for macOS (Apple silicon and Intel) and Windows (Linux is switched off until it's tested), signs them, and publishes them as a GitHub Release with checksums. It needs these repository secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD`. Keep a backup of the keys: installed copies only update to apps signed with the same keys.
 
 ## License
 

@@ -99,7 +99,6 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
         // A Deck sits on the desk all day; the screen must not time out.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         fullScreen()
-        takeUsbCode(intent)
         lifecycleScope.launch(Dispatchers.IO) {
             library.migrateFrom(java.io.File(filesDir, "ambient")) // media from before the library
             withContext(Dispatchers.Main) { refreshLibrary() }
@@ -180,6 +179,8 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
                     reportLibrary()
                 },
                 onPair = { showSettings = false; scanQr() },
+                computers = pairing.computers(),
+                onComputer = { id -> showSettings = false; pairing.use(id); link.start(Link.WIFI) },
                 onDismiss = { showSettings = false },
             )
         }
@@ -283,11 +284,14 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
         main.postDelayed({ if (flashes[keyId] == color) flashes.remove(keyId) }, ms)
     }
 
-    /** The Agent reopens the app with a one-time USB pairing code every time the phone is plugged in. */
+    /**
+     * The Agent reopens the app every time the phone is plugged in, after handing it a one-time USB
+     * pairing code over adb ([UsbCodeProvider]). The intent's own `code` extra is for older apps: ignored.
+     */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         // If the app was in the background, onStart follows and connects instead.
-        if (takeUsbCode(intent) && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) link.start()
+        if (pairing.pendingCode(Link.USB) != null && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) link.start()
     }
 
     /** Hides the status and navigation bars; a swipe from an edge shows them for a moment. */
@@ -317,11 +321,6 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
     override fun onStop() {
         link.stop()
         super.onStop()
-    }
-
-    private fun takeUsbCode(intent: Intent?): Boolean {
-        val code = intent?.getStringExtra("code") ?: return false
-        return pairing.setUsbCode(code)
     }
 
     private fun scanQr() {

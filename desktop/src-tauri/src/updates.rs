@@ -292,7 +292,7 @@ async fn update_phones(app: &AppHandle, retry_refused: bool, install_missing: bo
         let result = tauri::async_runtime::spawn_blocking(move || {
             let result = crate::adb::install(&a, &s, &path);
             // The install closed the app: open it again (it reconnects by itself).
-            crate::adb::open_deck(&a, &s, &agent.issue_code(crate::agent::Link::Usb));
+            crate::adb::open_deck(&a, &s, &agent.issue_code(crate::agent::Link::Usb), &agent.fingerprint);
             result
         })
         .await

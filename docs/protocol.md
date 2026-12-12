@@ -21,10 +21,12 @@ The Agent's TLS certificate is self-signed and kept in its app data folder. `age
 
 Pairing gives each Deck its own token. It always starts from a **pairing code**: 16 random bytes (hex), single-use, valid for 30 seconds (USB) or 2 minutes (QR), and redeemable only on the Link it was issued for.
 
-- **USB**: each time a phone appears, the Agent opens the Deck app with `am start ... --es code <code>`, passing the code to `adb shell` on stdin so it never appears in a command line on the computer.
+- **USB**: each time a phone appears, the Agent writes the code and its certificate fingerprint to the Deck app's provider (`content insert --uri content://dev.abhinandmv.pocketdeck.usb/code --bind code:s:<code> --bind fp:s:<fingerprint>`), then opens the app with `am start`. Both go to `adb shell` on stdin so they never appear in a command line on the computer. The provider is guarded by `android.permission.DUMP`, which only the adb shell holds, so no app on the phone can hand the Deck a computer to trust. (`am start` also carries `--es code <code>` for Deck apps from before the provider; newer ones ignore it.)
 - **Wi-Fi**: the Agent window shows a QR code with `pocketdeck://pair?v=1&a=<agentId>&h=<ip>&p=47322&f=<fingerprint>&c=<code>`, scanned by the Deck's own scanner. The Deck checks every field before using it.
 
-A Deck keeps its existing token until a new Pairing succeeds, so a bad code can't unpair it. A Deck accepts `paired` only on the connection where it just sent `pair`, and over USB only with the certificate fingerprint it already has, so only a QR scan moves it to another computer. "Forget" in the Agent deletes a Deck's token and closes its connection at the next ping.
+A Deck keeps its existing token until a new Pairing succeeds, so a bad code can't unpair it. A Deck accepts `paired` only on the connection where it just sent `pair`, and only with the certificate fingerprint that came another way: over adb for USB, in the QR code for Wi-Fi.
+
+A Deck remembers every computer it paired with. The one it paired with or connected to last is active (Wi-Fi uses it); the others keep their token, fingerprint, address and name. Plugging into a computer always makes it active: the Agent sends a fresh code over adb each time a phone appears, and the pairing that follows switches to it. The Deck never switches on what a challenge says, since anything can answer on the USB port while no cable is in. A scanned QR code is kept aside until its pairing succeeds, so a bad or expired code leaves the active computer alone. The Deck's ⚙ sheet lists the computers and switches between them over Wi-Fi. `paired` also carries `computer`, the computer's name for that list. "Forget" in the Agent deletes a Deck's token and closes its connection at the next ping.
 
 ## Handshake
 

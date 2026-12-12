@@ -52,7 +52,7 @@ fn launch(app: &str) -> Result<(), String> {
         c.args(["-a", app]);
         c
     } else if cfg!(windows) {
-        let mut c = Command::new("cmd");
+        let mut c = crate::adb::hidden("cmd");
         c.args(["/C", "start", "", app]);
         c
     } else {
@@ -229,7 +229,7 @@ fn shell_command(command: &str) -> Command {
 
 #[cfg(windows)]
 fn shell_command(command: &str) -> Command {
-    let mut c = Command::new("cmd");
+    let mut c = crate::adb::hidden("cmd");
     c.args(["/C", command]);
     c
 }

@@ -19,6 +19,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- The USB pairing code and fingerprint from the computer (Pairing.kt). DUMP is held by the adb shell
+             and can't be granted to installed apps, so only a computer allowed USB debugging can write it. -->
+        <provider
+            android:name=".UsbCodeProvider"
+            android:authorities="dev.abhinandmv.pocketdeck.usb"
+            android:exported="true"
+            android:readPermission="android.permission.DUMP"
+            android:writePermission="android.permission.DUMP" />
         <activity
             android:name=".PortraitScanActivity"
             android:exported="false"

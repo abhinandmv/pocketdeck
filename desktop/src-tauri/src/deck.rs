@@ -325,11 +325,27 @@ fn authenticate(
                 "fingerprint": agent.fingerprint,
                 "host": lan_ip().map(|ip| ip.to_string()),
                 "wifiPort": WIFI_PORT,
+                // For the phone's list of computers it can switch between.
+                "computer": computer_name(),
             });
             Some((deck_id.to_string(), Some(paired.to_string())))
         }
         _ => None,
     }
+}
+
+/// This computer's name as its owner knows it ("Abhinav's MacBook Air", "KIRITO").
+fn computer_name() -> Option<String> {
+    if cfg!(windows) {
+        return std::env::var("COMPUTERNAME").ok();
+    }
+    let mut c = crate::adb::hidden(if cfg!(target_os = "macos") { "scutil" } else { "hostname" });
+    if cfg!(target_os = "macos") {
+        c.args(["--get", "ComputerName"]);
+    }
+    let out = c.output().ok()?;
+    let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !name.is_empty()).then_some(name)
 }
 
 /// The address other devices on the network reach this computer at. Connecting a UDP

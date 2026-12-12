@@ -27,6 +27,7 @@ use crate::{
 };
 
 const DECK_ACTIVITY: &str = "dev.abhinandmv.pocketdeck/.MainActivity";
+const DECK_PROVIDER: &str = "dev.abhinandmv.pocketdeck.usb";
 
 pub async fn watch(app: AppHandle, agent: Arc<Agent>) {
     let adb = find_adb();
@@ -61,20 +62,19 @@ pub async fn watch(app: AppHandle, agent: Arc<Agent>) {
 /// Returns the serials that are set up. The Deck app is opened once per appearance, so
 /// replugging the phone (or restarting the Agent) brings it to the front again.
 fn tick(adb: &Path, agent: &Agent, prev: BTreeSet<String>) -> Result<BTreeSet<String>, String> {
-    // shortcut: on Windows each adb call flashes a console window; add CREATE_NO_WINDOW when Windows lands.
-    let out = Command::new(adb).arg("devices").output().map_err(|e| {
+    let out = hidden(adb).arg("devices").output().map_err(|e| {
         format!("adb not found ({e}). Install Android SDK platform-tools or set ANDROID_HOME.")
     })?;
     let mut now = BTreeSet::new();
     let port = format!("tcp:{USB_PORT}");
     for serial in parse_devices(&String::from_utf8_lossy(&out.stdout)) {
         // Checked every tick: an adb server restart drops the mapping while the phone stays listed.
-        let mapped = Command::new(adb)
+        let mapped = hidden(adb)
             .args(["-s", serial, "reverse", "--list"])
             .output()
             .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains(&port));
         let reversed = mapped
-            || Command::new(adb)
+            || hidden(adb)
                 .args(["-s", serial, "reverse", &port, &port])
                 .status()
                 .is_ok_and(|s| s.success());
@@ -83,7 +83,7 @@ fn tick(adb: &Path, agent: &Agent, prev: BTreeSet<String>) -> Result<BTreeSet<St
         }
         if !prev.contains(serial) {
             // Brings the Deck app to the front with a one-time USB pairing code.
-            open_deck(adb, serial, &agent.issue_code(Link::Usb));
+            open_deck(adb, serial, &agent.issue_code(Link::Usb), &agent.fingerprint);
         }
         now.insert(serial.to_string());
     }
@@ -92,9 +92,13 @@ fn tick(adb: &Path, agent: &Agent, prev: BTreeSet<String>) -> Result<BTreeSet<St
 
 /// The code goes in on stdin, not as an argument: other accounts on this computer can read
 /// any process's command line. (On the phone, apps can't see other processes' arguments.)
-pub fn open_deck(adb: &Path, serial: &str, code: &str) {
-    let script = format!(r#"read -r c; am start -n {DECK_ACTIVITY} --es code "$c""#);
-    let child = Command::new(adb)
+/// The code and this computer's fingerprint go through the app's adb-only provider, so the phone
+/// knows which certificate to trust; the intent's `code` extra is for phone apps from before it.
+pub fn open_deck(adb: &Path, serial: &str, code: &str, fingerprint: &str) {
+    let script = format!(
+        r#"read -r c; read -r f; content insert --uri content://{DECK_PROVIDER}/code --bind code:s:"$c" --bind fp:s:"$f"; am start -n {DECK_ACTIVITY} --es code "$c""#
+    );
+    let child = hidden(adb)
         .args(["-s", serial, "shell", &script])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -102,7 +106,7 @@ pub fn open_deck(adb: &Path, serial: &str, code: &str) {
         .spawn();
     if let Ok(mut child) = child {
         if let Some(mut stdin) = child.stdin.take() {
-            let _ = writeln!(stdin, "{code}");
+            let _ = writeln!(stdin, "{code}\n{fingerprint}");
         } // stdin closes here, so `read` returns
         let _ = child.wait();
     }
@@ -121,6 +125,18 @@ fn parse_devices(out: &str) -> Vec<&str> {
 
 /// A Finder-launched app doesn't get the shell's PATH, so look in the usual SDK folders first.
 // shortcut: needs Android platform-tools installed; bundle adb with the Agent before a public release.
+/// A command that opens no console window: on Windows each call would flash one.
+pub(crate) fn hidden(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut c = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    c
+}
+
 pub fn find_adb() -> PathBuf {
     let exe = if cfg!(windows) { "adb.exe" } else { "adb" };
     let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -131,8 +147,17 @@ pub fn find_adb() -> PathBuf {
         home.as_ref().map(|h| h.join("Android/Sdk")),         // Linux
         std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Android/Sdk")), // Windows
     ];
+    // `winget install Google.PlatformTools` unpacks here; its PATH entry only reaches apps after a new sign-in.
+    let winget = std::env::var_os("LOCALAPPDATA")
+        .and_then(|d| std::fs::read_dir(PathBuf::from(d).join("Microsoft/WinGet/Packages")).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("Google.PlatformTools"))
+        .map(|e| Some(e.path()));
     candidates
         .into_iter()
+        .chain(winget)
         .flatten()
         .map(|sdk| sdk.join("platform-tools").join(exe))
         .find(|p| p.exists())
@@ -141,7 +166,7 @@ pub fn find_adb() -> PathBuf {
 
 /// The PocketDeck app version installed on phone `serial`, if it has one.
 pub fn installed_version(adb: &Path, serial: &str) -> Option<String> {
-    let out = Command::new(adb)
+    let out = hidden(adb)
         .args(["-s", serial, "shell", "dumpsys", "package", "dev.abhinandmv.pocketdeck"])
         .output()
         .ok()?;
@@ -157,7 +182,7 @@ fn version_name(dumpsys: &str) -> Option<String> {
 
 /// The phone's model name ("Redmi K20 Pro"), for messages.
 pub fn model(adb: &Path, serial: &str) -> String {
-    Command::new(adb)
+    hidden(adb)
         .args(["-s", serial, "shell", "getprop", "ro.product.model"])
         .output()
         .ok()
@@ -169,7 +194,7 @@ pub fn model(adb: &Path, serial: &str) -> String {
 /// Installs `apk` over the phone's app (`-r`: keeps its data, so pairing, settings and media stay).
 /// Never uninstalls: if Android refuses, the phone keeps the app it has.
 pub fn install(adb: &Path, serial: &str, apk: &Path) -> Result<(), String> {
-    let out = Command::new(adb)
+    let out = hidden(adb)
         .args(["-s", serial, "install", "-r"])
         .arg(apk)
         .output()

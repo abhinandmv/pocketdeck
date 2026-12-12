@@ -36,6 +36,9 @@ fun SettingsSheet(
     onUsb: Boolean,
     onMode: (DisplayMode) -> Unit,
     onPair: () -> Unit,
+    /** Paired computers, the active one first; tapping another switches to it over Wi-Fi. */
+    computers: List<Pairing.Computer>,
+    onComputer: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     MaterialTheme(colorScheme = darkColorScheme()) {
@@ -99,6 +102,14 @@ fun SettingsSheet(
                         else -> "  ·  $update ↑ (plug in USB to update)"
                     },
                 )
+
+                if (computers.size > 1) {
+                    Text("Computers", style = MaterialTheme.typography.titleSmall)
+                    for (c in computers) {
+                        if (c.active) Setting(c.name, "In use") else TextButton(onClick = { onComputer(c.id) }) { Text("Switch to ${c.name}") }
+                    }
+                    Hint("Plugging in USB always switches to that computer.")
+                }
 
                 TextButton(onClick = onPair) { Text("Pair with a computer over Wi-Fi") }
             }

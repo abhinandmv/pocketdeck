@@ -51,6 +51,15 @@ strip = true
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
 
+[target.'cfg(windows)'.dependencies]
+# Core Audio, for the Mic and Sound mute Keys (system.rs); the Shell and GDI, for app icons (icons.rs).
+windows = { version = "0.62", features = [
+    "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com",
+    "Win32_UI_Shell", "Win32_Graphics_Gdi", "Win32_System_Registry", "Win32_Storage_FileSystem",
+] }
+# App icons come out of Windows as bitmaps; Keys store PNG. Already in the tree through Tauri.
+png = "0.18"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3", features = ["NSWorkspace", "NSRunningApplication"] }
 objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSArray"] }
