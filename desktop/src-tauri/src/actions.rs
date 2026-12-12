@@ -47,6 +47,11 @@ pub fn run(app: &AppHandle, action: &Action) -> Result<(), String> {
 
 /// `app` is a name ("Spotify") or a picked file's full path; `open -a` and `start` take both.
 fn launch(app: &str) -> Result<(), String> {
+    // `start` always starts another copy: bring a running one's window forward instead, as on macOS.
+    #[cfg(windows)]
+    if win::bring_forward(app) {
+        return Ok(());
+    }
     let mut cmd = if cfg!(target_os = "macos") {
         let mut c = Command::new("open");
         c.args(["-a", app]);
@@ -94,6 +99,124 @@ fn bring_forward(app: &str) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
+}
+
+/// The exe names (lower case, no extension) a running copy of `app` can have: its own ("Spotify",
+/// `…\brave.exe`, `Discord.lnk`) and, for a shortcut, its target's (`Brave Browser.lnk` → brave).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn exe_names(app: &str, shortcut_target: Option<&str>) -> Vec<String> {
+    [Some(app), shortcut_target]
+        .into_iter()
+        .flatten()
+        .filter_map(|p| std::path::Path::new(p).file_stem()?.to_str().map(str::to_lowercase))
+        .collect()
+}
+
+/// Windows: finds a running app's window and brings it forward, restoring it if minimised.
+#[cfg(windows)]
+mod win {
+    use std::path::Path;
+
+    use enigo::{Direction, Enigo, Key, Keyboard, Settings};
+    use windows::{
+        core::{BOOL, HSTRING, Interface, PWSTR},
+        Win32::{
+            Foundation::{CloseHandle, HWND, LPARAM},
+            Storage::FileSystem::WIN32_FIND_DATAW,
+            System::{
+                Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, IPersistFile, STGM_READ},
+                Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW},
+            },
+            UI::{
+                Shell::{IShellLinkW, ShellLink},
+                WindowsAndMessaging::{
+                    EnumWindows, GW_OWNER, GetWindow, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic,
+                    IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
+                },
+            },
+        },
+    };
+
+    /// False when no window of the app is open (not running, or only in the tray): then it's started.
+    pub fn bring_forward(app: &str) -> bool {
+        let names = super::exe_names(app, shortcut_target(app).as_deref());
+        let Some(window) = window_of(&names) else { return false };
+        // SAFETY: plain window calls on a handle EnumWindows just gave; a stale one only fails them.
+        unsafe {
+            if IsIconic(window).as_bool() {
+                let _ = ShowWindow(window, SW_RESTORE);
+            }
+            if !SetForegroundWindow(window).as_bool() {
+                // Windows lets only the app in front take focus, unless this app just had input: a tap of Alt.
+                if let Ok(mut enigo) = Enigo::new(&Settings::default()) {
+                    let _ = enigo.key(Key::Alt, Direction::Click);
+                }
+                let _ = SetForegroundWindow(window);
+            }
+        }
+        true
+    }
+
+    /// The program a `.lnk` shortcut starts.
+    fn shortcut_target(app: &str) -> Option<String> {
+        if !app.to_lowercase().ends_with(".lnk") {
+            return None;
+        }
+        let mut path = [0u16; 1024];
+        // SAFETY: COM calls on live interfaces; GetPath writes at most path.len() characters.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED); // as in system.rs: a no-op when already done
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+            link.cast::<IPersistFile>().ok()?.Load(&HSTRING::from(app), STGM_READ).ok()?;
+            link.GetPath(&mut path, std::ptr::null_mut::<WIN32_FIND_DATAW>(), 0).ok()?;
+        }
+        let len = path.iter().position(|&c| c == 0).unwrap_or(path.len());
+        Some(String::from_utf16_lossy(&path[..len])).filter(|p| !p.is_empty())
+    }
+
+    /// The front-most visible top-level window whose process is one of `names` (minimised counts).
+    pub(super) fn window_of(names: &[String]) -> Option<HWND> {
+        struct Search<'a> {
+            names: &'a [String],
+            found: Option<HWND>,
+        }
+        unsafe extern "system" fn each(window: HWND, search: LPARAM) -> BOOL {
+            // SAFETY: `search` is the &mut Search passed below, alive for the whole EnumWindows call.
+            let search = unsafe { &mut *(search.0 as *mut Search) };
+            // SAFETY: plain queries on a window handle EnumWindows gave.
+            let app_window = unsafe {
+                IsWindowVisible(window).as_bool()
+                    && GetWindow(window, GW_OWNER).is_err() // not a dialog or tool window of another
+                    && GetWindowTextLengthW(window) > 0
+            };
+            if app_window && exe_name(window).is_some_and(|n| search.names.contains(&n)) {
+                search.found = Some(window);
+                return false.into(); // stop: windows come front to back
+            }
+            true.into()
+        }
+        let mut search = Search { names, found: None };
+        // SAFETY: the callback only reads `search` through the pointer, during this call.
+        let _ = unsafe { EnumWindows(Some(each), LPARAM(&raw mut search as isize)) };
+        search.found
+    }
+
+    /// The window's process's exe name, lower case without `.exe`.
+    fn exe_name(window: HWND) -> Option<String> {
+        let mut pid = 0;
+        let mut path = [0u16; 1024];
+        let mut len = path.len() as u32;
+        // SAFETY: the process handle is closed on every path; len bounds what's written to path.
+        unsafe {
+            GetWindowThreadProcessId(window, Some(&mut pid));
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut len).is_ok();
+            let _ = CloseHandle(process);
+            ok.then_some(())?;
+        }
+        let path = String::from_utf16_lossy(&path[..len as usize]);
+        Path::new(&path).file_stem()?.to_str().map(str::to_lowercase)
+    }
 }
 
 fn shell(command: &str) -> Result<(), String> {
@@ -237,6 +360,48 @@ fn shell_command(command: &str) -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Opens and closes Character Map: `cargo test -- --ignored brings_a_running_app_forward`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn brings_a_running_app_forward() {
+        use windows::Win32::{
+            Foundation::{LPARAM, WPARAM},
+            UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic, PostMessageW, SW_MINIMIZE, ShowWindow, WM_CLOSE},
+        };
+        let copies = || {
+            let out = Command::new("tasklist").args(["/FI", "IMAGENAME eq charmap.exe", "/NH"]).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).matches("charmap.exe").count()
+        };
+        assert_eq!(copies(), 0, "close Character Map first");
+        launch("charmap").unwrap();
+        thread::sleep(Duration::from_secs(2));
+        let window = win::window_of(&["charmap".into()]).expect("Character Map's window");
+        // SAFETY: window calls on a live handle.
+        unsafe {
+            let _ = ShowWindow(window, SW_MINIMIZE);
+            thread::sleep(Duration::from_millis(500));
+            launch("charmap").unwrap();
+            thread::sleep(Duration::from_millis(500));
+            let (minimised, front, running) = (IsIconic(window).as_bool(), GetForegroundWindow() == window, copies());
+            let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
+            assert!(!minimised, "still minimised");
+            assert!(front, "not brought to the front");
+            assert_eq!(running, 1, "started a second copy");
+        }
+    }
+
+    #[test]
+    fn exe_names_of_an_app() {
+        assert_eq!(exe_names("Spotify", None), ["spotify"]);
+        assert_eq!(exe_names("C:/Program Files/BraveSoftware/brave.exe", None), ["brave"]);
+        // A shortcut: its own name and its target's (Discord's starts Update.exe, Brave's brave.exe).
+        assert_eq!(
+            exe_names("C:/Start Menu/Brave Browser.lnk", Some("C:/Brave/Application/brave.exe")),
+            ["brave browser", "brave"]
+        );
+    }
 
     #[cfg(unix)]
     #[test]
