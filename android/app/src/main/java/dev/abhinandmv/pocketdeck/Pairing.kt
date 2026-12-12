@@ -74,6 +74,9 @@ class Pairing(context: Context) {
     /** Makes a kept computer the active one (the ⚙ sheet's list); the Link then connects to it. */
     fun use(agentId: String) = switchTo(agentId)
 
+    /** Drops a kept computer's pairing (the ⚙ sheet's Forget). The one in use isn't kept under "agent-", so it stays. */
+    fun forget(agentId: String) = prefs.edit().remove("agent-$agentId").apply()
+
     /** Reads a pairing QR code. It comes from a camera, so every field is checked. */
     fun setFromQr(text: String): Boolean {
         val uri = runCatching { Uri.parse(text) }.getOrNull() ?: return false

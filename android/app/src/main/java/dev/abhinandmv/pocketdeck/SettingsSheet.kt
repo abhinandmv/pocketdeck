@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -33,6 +34,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -68,6 +73,7 @@ fun SettingsSheet(
     /** Paired computers, the active one first; tapping another switches to it over Wi-Fi. */
     computers: List<Pairing.Computer>,
     onComputer: (String) -> Unit,
+    onForget: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     MaterialTheme(colorScheme = darkColorScheme(primary = Green, onPrimary = OnGreen, surface = SheetColor)) {
@@ -89,7 +95,7 @@ fun SettingsSheet(
                 Header(update, onUsb, onDismiss)
                 BoxWithConstraints {
                     val display = @Composable { DisplayCard(settings, library, shown, receiving, onMode) }
-                    val connect = @Composable { ComputersCard(computers, onUsb, onComputer, onPair) }
+                    val connect = @Composable { ComputersCard(computers, onUsb, onComputer, onForget, onPair) }
                     if (maxWidth >= 560.dp) {
                         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             Box(Modifier.weight(1f)) { display() }
@@ -178,8 +184,22 @@ private fun ComputersCard(
     computers: List<Pairing.Computer>,
     onUsb: Boolean,
     onComputer: (String) -> Unit,
+    onForget: (String) -> Unit,
     onPair: () -> Unit,
 ) = Card("Computers") {
+    // Forgotten ones leave the list at once; the sheet reads the saved list again when it next opens.
+    var forgotten by remember { mutableStateOf(emptySet<String>()) }
+    var asking by remember { mutableStateOf<Pairing.Computer?>(null) }
+    val computers = computers.filter { it.id !in forgotten }
+    asking?.let { c ->
+        AlertDialog(
+            onDismissRequest = { asking = null },
+            title = { Text("Forget ${c.name}?") },
+            text = { Text("This phone stops connecting to it. To use it again, pair again over USB or Wi-Fi.") },
+            confirmButton = { TextButton({ onForget(c.id); forgotten = forgotten + c.id; asking = null }) { Text("Forget") } },
+            dismissButton = { TextButton({ asking = null }) { Text("Cancel") } },
+        )
+    }
     if (computers.isEmpty()) {
         Text("Not paired yet. Plug in USB, or pair over Wi-Fi.", color = SoftText, style = MaterialTheme.typography.bodyMedium)
     }
@@ -190,9 +210,12 @@ private fun ComputersCard(
             Text(c.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             when {
                 c.active -> Pill("In use", Green.copy(alpha = 0.16f), Green)
-                // Over USB the phone always uses the computer it's plugged into: switching would only bounce back.
-                onUsb -> Text("Unplug USB to switch", color = FaintText, style = MaterialTheme.typography.labelMedium)
-                else -> OutlinedButton(onClick = { onComputer(c.id) }, contentPadding = ButtonDefaults.TextButtonContentPadding) { Text("Switch") }
+                else -> {
+                    TextButton({ asking = c }, contentPadding = ButtonDefaults.TextButtonContentPadding) { Text("Forget", color = SoftText) }
+                    // Over USB the phone always uses the computer it's plugged into: switching would only bounce back.
+                    if (onUsb) Text("Unplug USB to switch", color = FaintText, style = MaterialTheme.typography.labelMedium)
+                    else OutlinedButton(onClick = { onComputer(c.id) }, contentPadding = ButtonDefaults.TextButtonContentPadding) { Text("Switch") }
+                }
             }
         }
     }

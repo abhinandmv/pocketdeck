@@ -181,6 +181,7 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
                 onPair = { showSettings = false; scanQr() },
                 computers = pairing.computers(),
                 onComputer = { id -> showSettings = false; pairing.use(id); link.start(Link.WIFI) },
+                onForget = { id -> pairing.forget(id) },
                 onDismiss = { showSettings = false },
             )
         }
