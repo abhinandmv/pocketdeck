@@ -151,24 +151,29 @@ jobs:
         with:
           projectPath: desktop
           releaseId: ${{ needs.prepare.outputs.release_id }}
-          # Update files (signed with the updater key) and latest.json, which installed copies read.
+          # Update files, signed with the updater key. latest.json is written once, in publish: the
+          # desktop jobs rewriting it in parallel could drop each other's platforms (0.1.9 lost Apple silicon).
           args: --target ${{ matrix.target }} --config src-tauri/tauri.release.conf.json
-          includeUpdaterJson: true
+          includeUpdaterJson: false
 
-  # Checksums for every file, then the Release goes public.
+  # latest.json and checksums for every file, then the Release goes public.
   publish:
     needs: [prepare, android, desktop]
     runs-on: ubuntu-latest
     steps:
-      - name: Checksums and publish
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          sparse-checkout: scripts
+      - name: latest.json, checksums and publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           mkdir assets && cd assets
           gh release download "$GITHUB_REF_NAME"
-          # Installed copies update from latest.json: never publish a Release without it.
-          [ -f latest.json ] || { echo "::error::No latest.json: the desktop apps weren't uploaded"; exit 1; }
+          rm -f latest.json SHA256SUMS.txt
+          # Installed copies update from latest.json; this fails if a built platform is missing.
+          python3 ../scripts/latest-json.py "$GITHUB_REF_NAME" . > latest.json
           sha256sum * > SHA256SUMS.txt
-          gh release upload "$GITHUB_REF_NAME" SHA256SUMS.txt --clobber
+          gh release upload "$GITHUB_REF_NAME" latest.json SHA256SUMS.txt --clobber
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
