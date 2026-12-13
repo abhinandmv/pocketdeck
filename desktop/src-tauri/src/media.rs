@@ -226,6 +226,8 @@ pub struct DeckAmbient {
     pub settings: Option<AmbientSettings>,
     /// The Deck's app version (e.g. "0.2.0"); None from one too old to report it.
     pub app_version: Option<String>,
+    /// The phone's screen, landscape, in dp: [width, height]. For previewing Ambient at its real size.
+    pub screen: Option<[u32; 2]>,
 }
 
 /// A Deck's Ambient settings, as in its report and the `settings` message. The Deck checks the
@@ -245,6 +247,21 @@ pub struct AmbientSettings {
     /// Both (one row) or Nothing. Absent from older phones: off.
     #[serde(default)]
     pub music: bool,
+    /// Where the clock and the now-playing card sit: "topLeft", "top", "topRight", "left",
+    /// "center", "right", "bottomLeft", "bottom" or "bottomRight". None from phones that can't
+    /// place them (and then not sent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub music_at: Option<String>,
+    /// Their sizes in percent, 50 to 200 in steps of 10. None from phones that can't size them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_scale: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub music_scale: Option<u32>,
+    /// The music card's buttons. None from phones that can't hide them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub music_controls: Option<bool>,
 }
 
 fn thin() -> String {
@@ -296,6 +313,11 @@ pub fn parse_report(msg: &serde_json::Value) -> DeckAmbient {
                         .all(|c| c.is_ascii_alphanumeric() || ".-+".contains(c))
             })
             .map(String::from),
+        screen: [&msg["screen"]["w"], &msg["screen"]["h"]]
+            .map(|v| v.as_u64().filter(|n| (100..=5000).contains(n)).map(|n| n as u32))
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .map(|v| [v[0], v[1]]),
     }
 }
 
@@ -480,18 +502,31 @@ mod tests {
                 rotate_seconds: 0,
                 clock: false,
                 clock_style: "thin".into(),
-                music: false
+                music: false,
+                clock_at: None,
+                music_at: None,
+                clock_scale: None,
+                music_scale: None,
+                music_controls: None,
             })
         );
         // A phone from before clock styles: still read, as the thin clock it shows.
         let older = json!({ "settings": { "mode": "auto", "idleMinutes": 5, "rotateSeconds": 60, "clock": true } });
         assert_eq!(parse_report(&older).settings.unwrap().clock_style, "thin");
+        // A phone that places the clock and card reports where.
+        let placed = json!({ "settings": { "mode": "auto", "idleMinutes": 5, "rotateSeconds": 60, "clock": true, "clockAt": "topRight", "musicAt": "bottom", "clockScale": 150, "musicScale": 80 } });
+        let placed = parse_report(&placed).settings.unwrap();
+        assert_eq!((placed.clock_at.as_deref(), placed.music_at.as_deref()), (Some("topRight"), Some("bottom")));
+        assert_eq!((placed.clock_scale, placed.music_scale), (Some(150), Some(80)));
+        assert_eq!(parse_report(&json!({ "screen": { "w": 851, "h": 393 } })).screen, Some([851, 393]));
+        assert_eq!(parse_report(&json!({ "screen": { "w": 851, "h": 0 } })).screen, None);
         let bad = json!({ "settings": { "mode": "auto", "idleMinutes": "five" } });
         assert_eq!(parse_report(&bad).settings, None);
         // What goes to the Deck: the same fields, plus the message type.
         let mut msg = serde_json::to_value(report.settings.unwrap()).unwrap();
         msg["type"] = json!("settings");
         assert_eq!(msg["idleMinutes"], 10);
+        assert!(msg.get("clockAt").is_none(), "nothing about spots goes to a phone that has none");
         assert_eq!(msg["type"], "settings");
     }
 

@@ -22,6 +22,8 @@ export type Status = {
       selected: string[];
       settings: AmbientSettings | null;
       app_version: string | null;
+      /** The phone's screen, landscape, in dp. */
+      screen: [number, number] | null;
     }
   >;
   updates: {
@@ -61,6 +63,23 @@ export type AmbientSettings = {
   clockStyle: "thin" | "bold" | "condensed" | "serif" | "mono";
   /** The now-playing card; with `clock` it makes the Show choice. */
   music: boolean;
+  /** Where the clock and the card sit. Missing from phones that can't place them. */
+  clockAt?: Spot;
+  musicAt?: Spot;
+  /** Their sizes in percent (50 to 200, steps of 10). Missing from phones that can't size them. */
+  clockScale?: number;
+  musicScale?: number;
+  /** The music card's buttons. Missing from phones that can't hide them. */
+  musicControls?: boolean;
+};
+
+/** The 9 spots on Ambient, in reading order (a 3 × 3 grid). */
+export const SPOTS = ["topLeft", "top", "topRight", "left", "center", "right", "bottomLeft", "bottom", "bottomRight"] as const;
+export type Spot = (typeof SPOTS)[number];
+export const SPOT_NAMES: Record<Spot, string> = {
+  topLeft: "top left", top: "top", topRight: "top right",
+  left: "left", center: "middle", right: "right",
+  bottomLeft: "bottom left", bottom: "bottom", bottomRight: "bottom right",
 };
 
 export const CLOCK_STYLES: [AmbientSettings["clockStyle"], string][] = [

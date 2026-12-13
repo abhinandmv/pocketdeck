@@ -55,6 +55,28 @@ class AmbientTest {
     }
 
     @Test
+    fun takesOnlyTheNineSpots() {
+        val now = AmbientSettings()
+        assertEquals(Spot.BOTTOM_LEFT, now.clockAt)
+        val moved = now.merged(null, null, null, null, null, null, "topRight", "bottom")
+        assertEquals(Spot.TOP_RIGHT, moved.clockAt)
+        assertEquals(Spot.BOTTOM, moved.musicAt)
+        assertEquals("unknown spot kept as it was", moved, moved.merged(null, null, null, null, null, null, "middle", ""))
+        assertEquals(9, Spot.entries.map { it.wire }.toSet().size)
+    }
+
+    @Test
+    fun takesOnlySizesInTensFrom50To200() {
+        val now = AmbientSettings()
+        val sized = now.merged(null, null, null, null, null, null, null, null, 150, 70)
+        assertEquals(150, sized.clockScale)
+        assertEquals(70, sized.musicScale)
+        assertEquals(false, now.merged(null, null, null, null, null, null, null, null, null, null, false).musicControls)
+        assertEquals("not sent: kept", true, now.merged(null, null, null, null, null, null, null, null, null, null, null).musicControls)
+        for (bad in listOf(40, 210, 155, -1)) assertEquals("$bad kept as it was", 150, sized.merged(null, null, null, null, null, null, null, null, bad, null).clockScale)
+    }
+
+    @Test
     fun overlayIsTheClockAndMusicSwitches() {
         val d = AmbientSettings()
         assertEquals("today's phones keep their clock and no card", Overlay.CLOCK, d.overlay)

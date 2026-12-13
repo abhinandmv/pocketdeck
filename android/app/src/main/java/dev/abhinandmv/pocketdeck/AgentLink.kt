@@ -42,7 +42,7 @@ class AgentLink(
         fun select(names: List<String>)
 
         /** The Agent changed Ambient settings; null = not sent. Unchecked: see [AmbientSettings.merged]. */
-        fun settings(mode: String?, idleMinutes: Int?, rotateSeconds: Int?, clock: Boolean?, clockStyle: String?, music: Boolean?)
+        fun settings(mode: String?, idleMinutes: Int?, rotateSeconds: Int?, clock: Boolean?, clockStyle: String?, music: Boolean?, clockAt: String?, musicAt: String?, clockScale: Int?, musicScale: Int?, musicControls: Boolean?)
 
         /** What's playing on the computer (null: nothing), and its cover as a `data:` URL when it's new. */
         fun nowPlaying(track: NowPlaying?, artwork: String?)
@@ -90,18 +90,23 @@ class AgentLink(
      * Tells the Agent what's in the library and what Ambient shows (item names only). Sent on
      * connecting and after every change; dropped while not connected (the next connect resends).
      */
-    fun reportLibrary(items: List<String>, selected: List<String>, settings: AmbientSettings) {
+    fun reportLibrary(items: List<String>, selected: List<String>, settings: AmbientSettings, screen: Pair<Int, Int>) {
         val open = socket.takeIf { connectedOn != null } ?: return
         open.send(
             JSONObject().put("type", "library")
                 .put("items", org.json.JSONArray(items.take(MAX_REPORTED)))
                 .put("selected", org.json.JSONArray(selected.take(MAX_REPORTED)))
                 .put("appVersion", BuildConfig.VERSION_NAME)
+                // Landscape width and height in dp, so the computer can preview Ambient at its real size.
+                .put("screen", JSONObject().put("w", screen.first).put("h", screen.second))
                 .put(
                     "settings",
                     JSONObject().put("mode", settings.mode.wire).put("idleMinutes", settings.idleMinutes)
                         .put("rotateSeconds", settings.rotateSeconds).put("clock", settings.clock)
-                        .put("clockStyle", settings.clockStyle.wire).put("music", settings.music),
+                        .put("clockStyle", settings.clockStyle.wire).put("music", settings.music)
+                        .put("clockAt", settings.clockAt.wire).put("musicAt", settings.musicAt.wire)
+                        .put("clockScale", settings.clockScale).put("musicScale", settings.musicScale)
+                        .put("musicControls", settings.musicControls),
                 )
                 .toString(),
         )
@@ -183,6 +188,11 @@ class AgentLink(
                 if (msg.opt("clock") is Boolean) msg.getBoolean("clock") else null,
                 msg.optString("clockStyle").ifEmpty { null },
                 if (msg.opt("music") is Boolean) msg.getBoolean("music") else null,
+                msg.optString("clockAt").ifEmpty { null },
+                msg.optString("musicAt").ifEmpty { null },
+                if (msg.has("clockScale")) msg.optInt("clockScale", -1) else null,
+                if (msg.has("musicScale")) msg.optInt("musicScale", -1) else null,
+                if (msg.opt("musicControls") is Boolean) msg.getBoolean("musicControls") else null,
             )
             "nowPlaying" -> events.nowPlaying(
                 msg.optJSONObject("track")?.let { t ->

@@ -319,7 +319,7 @@
     background: transparent;
     border-color: #4a2326;
   }
-  :global(input:not([type="checkbox"]):not([type="color"]):not([type="file"]), select, textarea) {
+  :global(input:not([type="checkbox"]):not([type="color"]):not([type="file"]):not([type="range"]), select, textarea) {
     font: inherit;
     color: var(--text);
     background: var(--bg);

@@ -257,15 +257,23 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
     }
 
     /** The PC changed Ambient settings: apply what's valid, save, and report what we now have. */
-    override fun settings(mode: String?, idleMinutes: Int?, rotateSeconds: Int?, clock: Boolean?, clockStyle: String?, music: Boolean?) {
+    override fun settings(mode: String?, idleMinutes: Int?, rotateSeconds: Int?, clock: Boolean?, clockStyle: String?, music: Boolean?, clockAt: String?, musicAt: String?, clockScale: Int?, musicScale: Int?, musicControls: Boolean?) {
         main.post {
-            ambient.value = ambient.value.merged(mode, idleMinutes, rotateSeconds, clock, clockStyle, music).also { it.save(this) }
+            ambient.value = ambient.value.merged(mode, idleMinutes, rotateSeconds, clock, clockStyle, music, clockAt, musicAt, clockScale, musicScale, musicControls).also { it.save(this) }
             reportLibrary()
         }
     }
 
     private fun reportLibrary() {
-        link.reportLibrary(libraryItems.value.map { it.name }, selected.value.map { it.name }, ambient.value)
+        link.reportLibrary(libraryItems.value.map { it.name }, selected.value.map { it.name }, ambient.value, screenDp())
+    }
+
+    /** The whole screen (Ambient hides the system bars), landscape, in dp. */
+    private fun screenDp(): Pair<Int, Int> {
+        val view = window.decorView
+        val metrics = resources.displayMetrics
+        val (w, h) = if (view.width > 0) view.width to view.height else metrics.widthPixels to metrics.heightPixels
+        return Math.round(maxOf(w, h) / metrics.density) to Math.round(minOf(w, h) / metrics.density)
     }
 
     override fun muted(muted: Muted) {

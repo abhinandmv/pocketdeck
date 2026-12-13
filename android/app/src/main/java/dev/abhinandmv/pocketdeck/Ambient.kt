@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,6 +34,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.CompositionLocalProvider
 import android.os.SystemClock
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -86,7 +88,24 @@ enum class ClockStyle(val wire: String, val label: String) {
     MONO("mono", "Mono"),
 }
 
-/** What Ambient shows in its corner: the clock, the now-playing card, both on one row, or nothing. */
+/** Where on Ambient the clock or the now-playing card sits: one of 9 spots, 24 dp in from the edges. */
+enum class Spot(val wire: String, val alignment: Alignment) {
+    TOP_LEFT("topLeft", Alignment.TopStart),
+    TOP("top", Alignment.TopCenter),
+    TOP_RIGHT("topRight", Alignment.TopEnd),
+    LEFT("left", Alignment.CenterStart),
+    CENTER("center", Alignment.Center),
+    RIGHT("right", Alignment.CenterEnd),
+    BOTTOM_LEFT("bottomLeft", Alignment.BottomStart),
+    BOTTOM("bottom", Alignment.BottomCenter),
+    BOTTOM_RIGHT("bottomRight", Alignment.BottomEnd);
+
+    companion object {
+        fun of(wire: String?) = entries.firstOrNull { it.wire == wire }
+    }
+}
+
+/** What Ambient shows: the clock, the now-playing card, both, or nothing. */
 enum class Overlay(val label: String, val clock: Boolean, val music: Boolean) {
     CLOCK("Clock", true, false),
     MUSIC("Music", false, true),
@@ -132,12 +151,23 @@ data class AmbientSettings(
     val clockStyle: ClockStyle = ClockStyle.THIN,
     /** The now-playing card. With [clock] it makes the Show choice (see [Overlay]). */
     val music: Boolean = false,
+    /** Where the clock and the card sit. The computer keeps them apart; if they meet, they share one row. */
+    val clockAt: Spot = Spot.BOTTOM_LEFT,
+    val musicAt: Spot = Spot.BOTTOM_RIGHT,
+    /** Their sizes, in percent of the standard size (see [SCALES]). */
+    val clockScale: Int = 100,
+    val musicScale: Int = 100,
+    /** The card's buttons (shuffle, previous, play/pause, next, repeat); off: just the song. */
+    val musicControls: Boolean = true,
 ) {
     fun save(context: Context) {
         context.getSharedPreferences("ambient", Context.MODE_PRIVATE).edit()
             .putString("mode", mode.name).putInt("idleMinutes", idleMinutes)
             .putInt("rotateSeconds", rotateSeconds).putBoolean("clock", clock)
             .putString("clockStyle", clockStyle.wire).putBoolean("music", music)
+            .putString("clockAt", clockAt.wire).putString("musicAt", musicAt.wire)
+            .putInt("clockScale", clockScale).putInt("musicScale", musicScale)
+            .putBoolean("musicControls", musicControls)
             .apply()
     }
 
@@ -153,6 +183,11 @@ data class AmbientSettings(
         clock: Boolean?,
         clockStyle: String? = null,
         music: Boolean? = null,
+        clockAt: String? = null,
+        musicAt: String? = null,
+        clockScale: Int? = null,
+        musicScale: Int? = null,
+        musicControls: Boolean? = null,
     ) = AmbientSettings(
         mode = DisplayMode.entries.firstOrNull { it.wire == mode } ?: this.mode,
         idleMinutes = idleMinutes?.takeIf { it in IDLE_CHOICES } ?: this.idleMinutes,
@@ -160,6 +195,11 @@ data class AmbientSettings(
         clock = clock ?: this.clock,
         clockStyle = ClockStyle.entries.firstOrNull { it.wire == clockStyle } ?: this.clockStyle,
         music = music ?: this.music,
+        clockAt = Spot.of(clockAt) ?: this.clockAt,
+        musicAt = Spot.of(musicAt) ?: this.musicAt,
+        clockScale = clockScale?.takeIf { it in SCALES } ?: this.clockScale,
+        musicScale = musicScale?.takeIf { it in SCALES } ?: this.musicScale,
+        musicControls = musicControls ?: this.musicControls,
     )
 
     /** What Ambient shows in its corner. */
@@ -168,6 +208,8 @@ data class AmbientSettings(
     companion object {
         val IDLE_CHOICES = listOf(1, 2, 5, 10, 30)
         val ROTATE_CHOICES = listOf(0, 30, 60, 300, 1800)
+        /** Clock and card sizes: 50 % to 200 % in steps of 10. */
+        val SCALES = (50..200 step 10).toList()
 
         fun load(context: Context): AmbientSettings {
             val p = context.getSharedPreferences("ambient", Context.MODE_PRIVATE)
@@ -179,6 +221,11 @@ data class AmbientSettings(
                 clock = p.getBoolean("clock", d.clock),
                 clockStyle = ClockStyle.entries.firstOrNull { it.wire == p.getString("clockStyle", null) } ?: d.clockStyle,
                 music = p.getBoolean("music", d.music),
+                clockAt = Spot.of(p.getString("clockAt", null)) ?: d.clockAt,
+                musicAt = Spot.of(p.getString("musicAt", null)) ?: d.musicAt,
+                clockScale = p.getInt("clockScale", d.clockScale).takeIf { it in SCALES } ?: d.clockScale,
+                musicScale = p.getInt("musicScale", d.musicScale).takeIf { it in SCALES } ?: d.musicScale,
+                musicControls = p.getBoolean("musicControls", d.musicControls),
             )
         }
     }
@@ -217,8 +264,8 @@ fun rememberMediaImages(): ImageLoader {
 fun isVideo(file: File) = file.extension.lowercase() in MediaReceiver.VIDEOS
 
 /**
- * Full-screen Ambient: the Ambient selection (rotating or fixed), and in a drifting corner the
- * clock and/or the now-playing card (see [Overlay]). [onCardBounds] tells the caller where the
+ * Full-screen Ambient: the Ambient selection (rotating or fixed), with the clock and/or the
+ * now-playing card (see [Overlay]) each at its [Spot]. [onCardBounds] tells the caller where the
  * card is, so taps on it don't count as waking up.
  */
 @Composable
@@ -267,22 +314,27 @@ fun AmbientScreen(
         val card = nowPlaying.takeIf { settings.music }
         if (card == null) LaunchedEffect(Unit) { onCardBounds(null) }
         val bounds = Modifier.onGloballyPositioned { onCardBounds(it.boundsInRoot()) }
-        if (card != null && !settings.clock) {
-            // Music on its own: the card at the bottom, in the middle.
-            NowPlayingCard(card, artwork, onControl, Modifier.align(Alignment.BottomCenter).offset(y = (-24).dp).then(bounds))
-        } else if (settings.clock || card != null) {
-            // A fixed spot in the corner: it stays put.
-            Box(Modifier.align(Alignment.BottomStart).offset(24.dp, (-24).dp)) {
-                // Both: the clock and the card side by side on one row.
-                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-                    if (settings.clock) ClockFace(settings.clockStyle)
-                    if (card != null) {
-                        NowPlayingCard(card, artwork, onControl, bounds)
-                    }
-                }
+        // Fixed spots: they stay put. Two at the same spot share one row, the clock first.
+        val at = { spot: Spot -> Modifier.align(spot.alignment).padding(24.dp) }
+        val clockFace = @Composable { Scaled(settings.clockScale) { ClockFace(settings.clockStyle) } }
+        val musicCard = @Composable { Box(bounds) { Scaled(settings.musicScale) { NowPlayingCard(card!!, artwork, settings.musicControls, onControl, Modifier) } } }
+        if (settings.clock && card != null && settings.clockAt == settings.musicAt) {
+            Row(at(settings.clockAt), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+                clockFace()
+                musicCard()
             }
+        } else {
+            if (settings.clock) Box(at(settings.clockAt)) { clockFace() }
+            if (card != null) Box(at(settings.musicAt)) { musicCard() }
         }
     }
+}
+
+/** Draws [content] at [percent] of its size: every dp and sp in it scales, so its layout stays right. */
+@Composable
+private fun Scaled(percent: Int, content: @Composable () -> Unit) {
+    val d = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(d.density * percent / 100f, d.fontScale), content = content)
 }
 
 /**
@@ -370,7 +422,7 @@ private val condensed by lazy { FontFamily(android.graphics.Typeface.create("san
  * the cover. Taps on its buttons go to the computer; taps elsewhere on it do nothing.
  */
 @Composable
-private fun NowPlayingCard(track: NowPlaying, artwork: ImageBitmap?, onControl: (String) -> Unit, modifier: Modifier) {
+private fun NowPlayingCard(track: NowPlaying, artwork: ImageBitmap?, controls: Boolean, onControl: (String) -> Unit, modifier: Modifier) {
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(track) {
         while (true) {
@@ -405,7 +457,7 @@ private fun NowPlayingCard(track: NowPlaying, artwork: ImageBitmap?, onControl: 
                 }
                 Text(minutes(track.durationMs), color = white.copy(alpha = 0.8f), fontSize = 10.sp)
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            if (controls) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Control(Icons.shuffle, "Shuffle", on = track.shuffle) { onControl("shuffle") }
                 Control(Icons.previous, "Previous") { onControl("previous") }
                 Control(if (track.playing) Icons.pause else Icons.play, if (track.playing) "Pause" else "Play", big = true) { onControl("playpause") }
