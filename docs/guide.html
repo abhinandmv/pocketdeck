@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install PocketDeck, step by step</title>
+<meta name="description" content="How to install PocketDeck on a Mac or Windows PC and connect an Android phone over Wi-Fi or USB. No tech know-how needed.">
+<link rel="icon" href="assets/icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<header class="wrap narrow top">
+  <a class="brand" href="./"><img src="assets/icon.png" alt="">PocketDeck</a>
+  <nav class="nav" aria-label="Main">
+    <a href="./">Home</a>
+    <a href="#steps" aria-current="page">Install guide</a>
+    <a href="#adb">Do I need adb?</a>
+    <a href="#questions">Questions</a>
+  </nav>
+</header>
+
+<main>
+<section class="wrap narrow section" style="padding-bottom:8px;gap:16px">
+  <h1>Install PocketDeck, step by step</h1>
+  <p class="soft" style="font-size:19px;max-width:680px">No tech know-how needed. Follow the steps in order and tick each one off. It takes about 10 minutes.</p>
+  <div class="grid" style="--min:220px;margin-top:8px;gap:12px">
+    <div class="card" style="padding:16px 18px"><div class="need">YOU NEED</div><div style="margin-top:6px">A Mac or a Windows computer</div></div>
+    <div class="card" style="padding:16px 18px"><div class="need">AND</div><div style="margin-top:6px">An Android phone, version 7 or newer</div></div>
+    <div class="card" style="padding:16px 18px"><div class="need">AND</div><div style="margin-top:6px">Both on the same Wi-Fi, or a USB cable</div></div>
+  </div>
+</section>
+
+<section id="steps" class="wrap narrow section" style="gap:20px">
+  <h2>1. Pick how to connect</h2>
+  <div class="ways" role="radiogroup" aria-label="How to connect" id="way">
+    <button class="way" role="radio" data-value="wifi"><span><strong>Over Wi-Fi</strong><span class="pill">Easiest</span></span>Nothing to change in the phone's settings. You download the app on the phone and scan a code. Phone and computer must be on the same Wi-Fi.</button>
+    <button class="way" role="radio" data-value="usb"><strong>With a USB cable</strong>Two phone settings to turn on once. After that the phone connects by itself whenever you plug it in, even with no Wi-Fi.</button>
+  </div>
+
+  <div class="row" style="gap:24px">
+    <div class="row">
+      <span class="soft" id="os-label" style="font-size:15px">Your computer:</span>
+      <div class="seg green" role="radiogroup" aria-labelledby="os-label" id="os">
+        <button role="radio" data-value="mac">Mac</button>
+        <button role="radio" data-value="win">Windows</button>
+      </div>
+    </div>
+    <div class="row" id="maker-row" hidden>
+      <span class="soft" id="maker-label" style="font-size:15px">Your phone:</span>
+      <div class="seg green" role="radiogroup" aria-labelledby="maker-label" id="maker">
+        <button role="radio" data-value="pixel">Pixel</button>
+        <button role="radio" data-value="samsung">Samsung</button>
+        <button role="radio" data-value="xiaomi">Xiaomi</button>
+        <button role="radio" data-value="other">Other</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="row" style="justify-content:space-between;margin-top:12px">
+    <h2>2. Follow the steps</h2>
+    <span class="soft" style="font-size:14px" id="done-text"></span>
+  </div>
+  <div class="bar" aria-hidden="true"><span id="bar" style="width:0"></span></div>
+  <ol class="plain steps" id="list"></ol>
+  <noscript><p class="soft">This guide needs JavaScript. The same steps are in the <a href="https://github.com/abhinandmv/pocketdeck#install">README</a>.</p></noscript>
+  <p class="success" id="success" hidden>You're done. The phone shows your Keys. To change them, open PocketDeck on the computer and go to the Keys page: changes show on the phone straight away.</p>
+</section>
+
+<section id="adb" class="wrap narrow section" style="gap:16px">
+  <h2>Do I need to install adb?</h2>
+  <div class="card" style="max-width:820px;display:flex;flex-direction:column;gap:10px">
+    <p class="soft" style="font-size:17px"><b>No.</b> adb (Android Debug Bridge) is a small, free tool from Google that lets a computer talk to an Android phone over a USB cable. PocketDeck needs it for the USB way, so it gets it for you: the first time it runs, it downloads Google's copy (about 16 MB) and checks that it's the genuine file.</p>
+    <p class="soft" style="font-size:15px">Already have adb, from Android Studio, Homebrew or winget? PocketDeck uses yours instead. The Wi-Fi way doesn't use adb at all. The download comes under <a href="https://developer.android.com/studio/terms">Google's terms</a>.</p>
+  </div>
+</section>
+
+<section id="questions" class="wrap narrow section" style="padding-bottom:72px;gap:16px">
+  <h2>Questions</h2>
+  <div class="faq">
+    <details><summary>Is it safe to turn on USB debugging?</summary><p>It lets a computer you approve install apps and control the phone over the cable, so only tap <b>Allow</b> for your own computer. If you prefer, turn USB debugging off after setup: PocketDeck keeps working over Wi-Fi, though the cable no longer connects it.</p></details>
+    <details><summary>Why does my phone or computer warn about PocketDeck?</summary><p>It isn't on the Play Store, and it isn't signed with a paid Apple or Microsoft certificate. Every file comes from the project's GitHub page and has a published checksum, and the install command checks them for you.</p></details>
+    <details><summary>The phone stays on the clock and never shows Keys</summary><p>It can't reach the computer. Check both are on the same Wi-Fi: guest networks and some office or school networks keep devices apart, so use the USB way there. On Windows, allow PocketDeck through the firewall on <b>Private networks</b>, and set your Wi-Fi to Private in <b>Settings → Network &amp; internet → Wi-Fi</b>.</p></details>
+    <details><summary>The install command says no phone was found</summary><p>That's fine. For the USB way, plug the phone in, tap <b>Allow</b> on it, then click <b>Install</b> in PocketDeck's <b>Settings</b>.</p></details>
+    <details><summary>How do I update PocketDeck?</summary><p>You don't need to. Both apps update themselves, and keep your Keys, pictures and paired phones.</p></details>
+    <details><summary>Can I use it with more than one computer?</summary><p>Yes. Pair the phone with each one. Over Wi-Fi you switch in the phone's ⚙ menu; plugging in USB always switches to that computer.</p></details>
+  </div>
+  <p class="soft" style="margin-top:8px">Still stuck? <a href="https://github.com/abhinandmv/pocketdeck/issues">Ask on GitHub</a> and say which step you're on.</p>
+</section>
+</main>
+
+<footer>PocketDeck is open source · <a href="https://github.com/abhinandmv/pocketdeck">github.com/abhinandmv/pocketdeck</a></footer>
+
+<script type="module">
+import { INSTALL, detectOs, segmented } from "./assets/site.js";
+
+const state = { way: "wifi", os: detectOs(), maker: "pixel", done: new Set() };
+
+const MAKERS = {
+  pixel: { dev: "Open **Settings**, then **About phone**. Scroll down and tap **Build number** seven times. The phone says \"You are now a developer\".", usb: "Go back to **Settings**, open **System**, then **Developer options**, and turn on **USB debugging**." },
+  samsung: { dev: "Open **Settings**, then **About phone**, then **Software information**. Tap **Build number** seven times.", usb: "Go back to **Settings**. **Developer options** is now at the very bottom: open it and turn on **USB debugging**." },
+  xiaomi: { dev: "Open **Settings**, then **About phone**. Tap **MIUI version** (or **OS version**) seven times.", usb: "Go to **Settings**, then **Additional settings**, then **Developer options**. Turn on **USB debugging** and also **Install via USB**." },
+  other: { dev: "Open **Settings**, then **About phone** (it may be under Software information). Tap **Build number** seven times.", usb: "Find **Developer options** in Settings (often under **System**) and turn on **USB debugging**." },
+};
+
+function steps() {
+  const mac = state.os === "mac";
+  const mk = MAKERS[state.maker];
+  const openShell = mac
+    ? "Press **⌘ Command + Space**, type **Terminal** and press **Return**. Click **Copy** below, click in the Terminal window, paste with **⌘ Command + V** and press **Return**."
+    : "Click **Start**, type **PowerShell** and press **Enter**. Click **Copy** below, click in the PowerShell window, paste with **Ctrl + V** and press **Enter**.";
+  const appIcon = mac ? "the PocketDeck icon in the **menu bar** at the top right of the screen" : "the PocketDeck icon in the **tray** next to the clock (click the ^ arrow if you don't see it)";
+  const firewall = mac ? null : "When **Windows Firewall** asks about PocketDeck, tick **Private networks** and click **Allow**. Without this the phone can't connect over Wi-Fi.";
+  if (state.way === "wifi") return [
+    { title: "Install PocketDeck on the computer", lines: [openShell, "It downloads PocketDeck, checks it and opens it. It may say no phone was found: that's fine for the Wi-Fi way."], cmd: INSTALL[state.os], tip: firewall },
+    { title: "Turn on Wi-Fi pairing", lines: [`Click ${appIcon} to open PocketDeck. Go to **Settings** and tick **Let phones connect over Wi-Fi**.`, "Then click **Pair a phone over Wi-Fi**. A square code (a QR code) appears. Leave it on screen."] },
+    { title: "Put the app on the phone", lines: ["On the phone, open **Chrome** and go to **github.com/abhinandmv/pocketdeck/releases/latest**. Under **Assets**, tap the file that ends in **.apk**, then tap **Open** when it has downloaded.", "If the phone says it can't install apps from this source, tap **Settings**, turn on **Allow from this source**, go back and tap **Install**."], tip: "If **Google Play Protect** warns that the app is unknown, tap **More details**, then **Install anyway**. It warns because PocketDeck isn't on the Play Store." },
+    { title: "Scan the code", lines: ["Open **PocketDeck** on the phone. Tap the screen, then tap the **⚙** that appears in the top corner. Tap **Pair with a computer over Wi-Fi**, allow the camera, and point it at the code on the computer.", "Your Keys appear on the phone within a few seconds."], tip: "The code works once, for 2 minutes. If it ran out, click **Pair a phone over Wi-Fi** again for a new one." },
+  ];
+  return [
+    { title: "Install PocketDeck on the computer", lines: [openShell, "It downloads PocketDeck, checks it and opens it. The first time, PocketDeck also downloads a small tool from Google that it uses to talk to the phone over the cable. You don't need to do anything for it."], cmd: INSTALL[state.os], tip: firewall },
+    { title: "Turn on Developer options on the phone", lines: [mk.dev] },
+    { title: "Turn on USB debugging", lines: [mk.usb] },
+    { title: "Plug the phone in and allow", lines: ["Connect the phone to the computer with a USB cable. The phone asks **Allow USB debugging?** Tick **Always allow from this computer** and tap **Allow**."], tip: "Nothing pops up? Some cables only charge. Try another cable, or pull down the notification shade and set USB to **File transfer**." },
+    { title: "Put the app on the phone", lines: [`Click ${appIcon} to open PocketDeck and go to **Settings**. It shows your phone as plugged in without PocketDeck: click **Install**.`, "The app opens on the phone, pairs, and shows your Keys within a few seconds."] },
+  ];
+}
+
+// The step text is this page's own; ** marks the words in bold.
+const html = (text) => text.split("**").map((t, i) => (i % 2 ? `<b>${t}</b>` : t)).join("");
+
+const list = document.getElementById("list");
+function render() {
+  const all = steps();
+  list.replaceChildren(...all.map((s, i) => {
+    const done = state.done.has(i);
+    const li = document.createElement("li");
+    li.className = "step" + (done ? " done" : "");
+    li.innerHTML = `
+      <span class="n" aria-hidden="true">${done ? "✓" : i + 1}</span>
+      <div class="body">
+        <div class="head"><h3>${s.title}</h3><button class="mark" aria-pressed="${done}">${done ? "Done" : "Mark done"}</button></div>
+        ${s.lines.map((l) => `<p>${html(l)}</p>`).join("")}
+        ${s.cmd ? `<div class="cmd"><code id="cmd-${i}">${s.cmd}</code><button class="btn small" data-copy="${i}">Copy</button></div>` : ""}
+        ${s.tip ? `<p class="tip">${html(s.tip)}</p>` : ""}
+      </div>`;
+    li.querySelector(".mark").addEventListener("click", () => {
+      done ? state.done.delete(i) : state.done.add(i);
+      render();
+    });
+    const copy = li.querySelector("[data-copy]");
+    copy?.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(s.cmd); copy.textContent = "Copied"; } catch { copy.textContent = "Select it and copy"; }
+      setTimeout(() => (copy.textContent = "Copy"), 2000);
+    });
+    return li;
+  }));
+  const count = [...state.done].filter((i) => i < all.length).length;
+  document.getElementById("done-text").textContent = `${count} of ${all.length} done`;
+  document.getElementById("bar").style.width = `${Math.round((count / all.length) * 100)}%`;
+  document.getElementById("success").hidden = count !== all.length;
+  document.getElementById("maker-row").hidden = state.way !== "usb";
+}
+
+// Changing a choice changes the steps, so the ticks start over.
+const pick = (key) => (value) => { state[key] = value; state.done.clear(); render(); };
+segmented(document.getElementById("way"), state.way, pick("way"), "aria-checked");
+segmented(document.getElementById("os"), state.os, pick("os"), "aria-checked");
+segmented(document.getElementById("maker"), state.maker, pick("maker"), "aria-checked");
+render();
+</script>
+</body>
+</html>

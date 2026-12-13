@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PocketDeck: turn an old Android phone into a Stream Deck</title>
+<meta name="description" content="Free, open-source app that turns an old Android phone into a Stream Deck for your Mac or Windows PC, over USB or Wi-Fi.">
+<meta property="og:title" content="PocketDeck">
+<meta property="og:description" content="Turn an old Android phone into a Stream Deck for your Mac or Windows PC.">
+<meta property="og:image" content="https://raw.githubusercontent.com/abhinandmv/pocketdeck/main/docs/screenshots/phone-keys.png">
+<link rel="icon" href="assets/icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<header class="wrap top">
+  <a class="brand" href="./"><img src="assets/icon.png" alt="">PocketDeck</a>
+  <nav class="nav" aria-label="Main">
+    <a href="#how">How it works</a>
+    <a href="#features">Features</a>
+    <a href="guide.html">Install guide</a>
+    <a class="outline" href="https://github.com/abhinandmv/pocketdeck">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6l-6 6 6 6M16 6l6 6-6 6"/></svg>GitHub</a>
+  </nav>
+</header>
+
+<main>
+<section id="install" class="wrap hero">
+  <div>
+    <span class="badge"><span class="led" aria-hidden="true"></span>Free and open source</span>
+    <h1>Give your old phone a new job.</h1>
+    <p class="lead">PocketDeck turns an Android phone into a Stream Deck for your Mac or Windows PC: Keys that open apps, run commands, press shortcuts and mute your mic. When you're not using them, it shows your pictures, a clock and what's playing.</p>
+
+    <div class="install">
+      <div class="row">
+        <div class="seg" role="tablist" aria-label="Your computer" id="os">
+          <button role="tab" data-value="mac">macOS</button>
+          <button role="tab" data-value="win">Windows</button>
+        </div>
+        <span class="faint" style="margin-left:auto;font-size:13px" id="shell">Paste into Terminal</span>
+      </div>
+      <div class="cmd">
+        <span class="prompt" aria-hidden="true">$</span>
+        <code id="command"></code>
+        <button class="btn small" data-copy-from="command">Copy</button>
+      </div>
+      <p class="soft" style="font-size:13px;margin:0 4px 2px">Installs PocketDeck, checks every file, and opens it. Then connect your phone: <a href="guide.html">step-by-step guide</a>.</p>
+    </div>
+
+    <div class="row" style="font-size:14px">
+      <span class="faint">Or download:</span>
+      <a class="chip" data-asset="_aarch64\.dmg$" href="https://github.com/abhinandmv/pocketdeck/releases/latest">Mac (Apple silicon)</a>
+      <a class="chip" data-asset="_x64\.dmg$" href="https://github.com/abhinandmv/pocketdeck/releases/latest">Mac (Intel)</a>
+      <a class="chip" data-asset="_x64-setup\.exe$" href="https://github.com/abhinandmv/pocketdeck/releases/latest">Windows</a>
+      <a class="chip" data-asset="\.apk$" href="https://github.com/abhinandmv/pocketdeck/releases/latest">Phone (.apk)</a>
+    </div>
+  </div>
+
+  <div class="demo">
+    <div class="seg" role="tablist" aria-label="What the phone shows" id="view">
+      <button role="tab" data-value="keys">Keys</button>
+      <button role="tab" data-value="ambient">Ambient</button>
+    </div>
+    <div class="phone">
+      <div class="screen">
+        <div class="keys" id="keys"></div>
+        <div class="ambient" id="ambient" hidden>
+          <div><div class="clock" id="clock"></div><div class="soft" id="date"></div></div>
+          <div class="playing">
+            <div class="row" style="gap:10px;flex-wrap:nowrap"><div class="art" aria-hidden="true"></div><div><div style="font-weight:600">Now playing</div><div class="soft" style="font-size:12px">Spotify or Music</div></div></div>
+            <div class="row" style="justify-content:center;gap:18px" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 20L9 12l10-8v16zM5 19V5"/></svg>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4H6v16h4zM18 4h-4v16h4z"/></svg>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4l10 8-10 8V4zM19 5v14"/></svg>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="toast" id="toast" aria-live="polite">Tap a Key to try it.</p>
+  </div>
+</section>
+
+<section id="how" class="wrap section">
+  <h2>Three steps, about ten minutes</h2>
+  <ol class="plain grid" style="--min:280px">
+    <li class="card"><span class="num">01</span><h3>Install on your computer</h3><p class="soft">One command, or the .dmg / .exe. PocketDeck sits in your menu bar or tray, can start at login, and updates itself.</p></li>
+    <li class="card"><span class="num">02</span><h3>Connect the phone</h3><p class="soft">Scan a QR code over Wi-Fi, or plug in a USB cable. PocketDeck gets everything USB needs from Google by itself.</p></li>
+    <li class="card"><span class="num">03</span><h3>Make your Keys</h3><p class="soft">Pick what each Key does on the computer. It shows up on the phone straight away.</p></li>
+  </ol>
+  <a class="btn" href="guide.html" style="align-self:flex-start">Open the step-by-step guide
+    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+</section>
+
+<section id="features" class="wrap section">
+  <h2>What it does</h2>
+  <div class="grid">
+    <div class="card"><span class="icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg></span><h3>Keys that do things</h3><p class="soft">Open apps and websites, run commands, press hotkeys and media keys, switch Pages.</p></div>
+    <div class="card"><span class="icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span><h3>Live mic and sound</h3><p class="soft">Mute Keys show whether you're muted, and Play shows what's playing.</p></div>
+    <div class="card"><span class="icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01M2 9a15 15 0 0 1 20 0"/></svg></span><h3>USB or Wi-Fi</h3><p class="soft">Plug in and it pairs itself, or scan a QR code once. Wi-Fi traffic is encrypted.</p></div>
+    <div class="card"><span class="icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v14H3zM3 15l5-5 4 4 3-3 6 6"/></svg></span><h3>Ambient mode</h3><p class="soft">Your pictures, GIFs and videos with a clock and a now-playing card that has working controls.</p></div>
+    <div class="card"><span class="icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg></span><h3>Updates itself</h3><p class="soft">Both apps update from GitHub releases and keep your Keys, pictures and phones.</p></div>
+    <div class="card"><span class="icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z"/></svg></span><h3>Safe by design</h3><p class="soft">The phone can only press Keys you made. It never sends commands of its own.</p></div>
+  </div>
+</section>
+
+<section id="help" class="wrap section" style="flex-direction:row;flex-wrap:wrap;gap:40px">
+  <div style="flex:1 1 300px;min-width:0;display:flex;flex-direction:column;gap:12px">
+    <h2>If something's not right</h2>
+    <p class="soft">The usual fixes. Still stuck? <a href="https://github.com/abhinandmv/pocketdeck/issues">Ask on GitHub</a>.</p>
+  </div>
+  <div class="faq" style="flex:2 1 520px;min-width:0">
+    <details open><summary>The phone isn't found over USB</summary><p>Check the cable carries data (some only charge), and that you tapped <b>Allow</b> on the phone. The first time, PocketDeck downloads a small tool from Google for USB, so give it a minute; the Phones page says when it's ready. Then click <b>Check for devices</b>.</p></details>
+    <details><summary>The phone stays on the clock</summary><p>It can't reach the computer over Wi-Fi. Put both on the same Wi-Fi. On Windows, allow PocketDeck through the firewall on <b>Private networks</b>, and set your Wi-Fi to Private.</p></details>
+    <details><summary>Hotkey Keys flash red on a Mac</summary><p>Allow PocketDeck in <b>System Settings → Privacy &amp; Security → Accessibility</b>. To see what Spotify or Music is playing, also allow it under <b>Automation</b>.</p></details>
+    <details><summary>"Can't be opened" or SmartScreen</summary><p>Only for files you downloaded yourself; the install command avoids it. Mac: <b>Privacy &amp; Security → Open Anyway</b>. Windows: <b>More info → Run anyway</b>.</p></details>
+  </div>
+</section>
+
+<section class="wrap" style="padding-block:32px 72px">
+  <div class="card cta">
+    <div style="display:flex;flex-direction:column;gap:8px;max-width:560px">
+      <h2 style="font-size:36px">That phone in your drawer is waiting.</h2>
+      <p class="soft">macOS, Windows and Android 7 or newer. No Linux version yet.</p>
+    </div>
+    <a class="btn" href="#install">Install PocketDeck</a>
+  </div>
+</section>
+</main>
+
+<footer>PocketDeck is open source · <a href="https://github.com/abhinandmv/pocketdeck">github.com/abhinandmv/pocketdeck</a></footer>
+
+<script type="module">
+import { INSTALL, detectOs, wireCopy, segmented, wireDownloads } from "./assets/site.js";
+
+// Install command for the visitor's computer.
+const showOs = (os) => {
+  document.getElementById("command").textContent = INSTALL[os];
+  document.getElementById("shell").textContent = os === "mac" ? "Paste into Terminal" : "Paste into PowerShell";
+};
+const os = detectOs();
+segmented(document.getElementById("os"), os, showOs);
+showOs(os);
+wireCopy();
+wireDownloads();
+
+// The phone demo: Keys you can press, and Ambient mode.
+const PATHS = {
+  web: "M8 6l-6 6 6 6M16 6l6 6-6 6",
+  mic: "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3",
+  micOff: "M3 3l18 18M9 9v3a3 3 0 0 0 5.1 2.1M15 9.3V6a3 3 0 0 0-5.9-.8M5 11a7 7 0 0 0 11.5 5.3M19 11a7 7 0 0 1-.6 2.9M12 18v3",
+  sound: "M11 5L6 9H3v6h3l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13",
+  music: "M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
+  chat: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z",
+  browser: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20",
+  pause: "M10 4H6v16h4zM18 4h-4v16h4z",
+  play: "M6 4l14 8-14 8V4z",
+  shot: "M3 7h3l2-3h8l2 3h3v13H3zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
+};
+const state = { micMuted: false, playing: true };
+const KEYS = [
+  { id: "web", label: () => "GitHub", color: () => "#2b3138", path: () => PATHS.web, press: () => "Opening github.com on your computer…" },
+  { id: "mic", label: () => (state.micMuted ? "Muted" : "Mic"), color: () => (state.micMuted ? "#c2412d" : "#1f6feb"), path: () => (state.micMuted ? PATHS.micOff : PATHS.mic),
+    press: () => ((state.micMuted = !state.micMuted) ? "Mic muted. The Key shows it live." : "Mic on. The Key shows it live.") },
+  { id: "sound", label: () => "Sound", color: () => "#6e40c9", path: () => PATHS.sound, press: () => "Sound muted on your computer." },
+  { id: "music", label: () => "Music", color: () => "#16a34a", path: () => PATHS.music, press: () => "Opening your music app…" },
+  { id: "chat", label: () => "Chat", color: () => "#4f5bd5", path: () => PATHS.chat, press: () => "Bringing your chat app to the front…" },
+  { id: "browser", label: () => "Browser", color: () => "#d9541e", path: () => PATHS.browser, press: () => "Opening your browser…" },
+  { id: "play", label: () => (state.playing ? "Pause" : "Play"), color: () => "#2b3138", path: () => (state.playing ? PATHS.pause : PATHS.play),
+    press: () => ((state.playing = !state.playing) ? "Playing." : "Paused.") },
+  { id: "shot", label: () => "Screenshot", color: () => "#2b3138", path: () => PATHS.shot, press: () => "Pressed the screenshot shortcut on your computer." },
+];
+const keysEl = document.getElementById("keys");
+const toast = document.getElementById("toast");
+const draw = (button, key) => {
+  button.style.background = key.color();
+  button.setAttribute("aria-label", `${key.label()} Key`);
+  button.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${key.path()}"/></svg><span>${key.label()}</span>`;
+};
+for (const key of KEYS) {
+  const button = document.createElement("button");
+  button.className = "cap";
+  draw(button, key);
+  button.addEventListener("click", () => {
+    toast.textContent = key.press();
+    draw(button, key);
+    button.classList.add("down");
+    setTimeout(() => button.classList.remove("down"), 160);
+  });
+  keysEl.append(button);
+}
+
+const ambient = document.getElementById("ambient");
+const tick = () => {
+  const now = new Date();
+  document.getElementById("clock").textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  document.getElementById("date").textContent = now.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
+};
+tick();
+setInterval(tick, 20000);
+segmented(document.getElementById("view"), "keys", (view) => {
+  keysEl.hidden = view !== "keys";
+  ambient.hidden = view !== "ambient";
+  toast.textContent = view === "keys" ? "Tap a Key to try it." : "When the phone is idle or the computer is away.";
+});
+</script>
+</body>
+</html>
