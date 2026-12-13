@@ -9,6 +9,10 @@ export type Status = {
   wifi_on: boolean;
   wifi_error: string | null;
   adb_error: string | null;
+  /** Downloading Google's adb, for a computer that has none. */
+  adb_fetching: boolean;
+  /** USB uses the adb PocketDeck downloaded. */
+  adb_downloaded: boolean;
   server_error: string | null;
   errors: { at: number; key: string; error: string }[];
   ambient: Record<

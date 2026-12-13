@@ -42,12 +42,17 @@
   </div>
 </div>
 
-{#if status.phones.length}
+{#if status.adb_fetching}
+  <p class="muted small">Getting USB support: downloading adb from Google (about 16 MB). This happens once.</p>
+{:else if status.phones.length}
   <p class="muted small">On USB now: {status.phones.join(", ")}</p>
 {:else if status.adb_error}
   <p class="error small">{status.adb_error}</p>
 {:else}
   <p class="muted small">No phone on USB. Check the cable, and that USB debugging is on (and the phone allowed this computer).</p>
+{/if}
+{#if status.adb_downloaded}
+  <p class="muted small">USB uses Google's Android Platform Tools (adb), which PocketDeck downloaded for you. Google's terms: developer.android.com/studio/terms</p>
 {/if}
 
 <style>

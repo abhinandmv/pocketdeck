@@ -5,9 +5,11 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::Duration,
 };
+
+use sha2::{Digest, Sha256};
 
 use tauri::{AppHandle, Manager};
 use tokio::sync::Notify;
@@ -30,11 +32,30 @@ const DECK_ACTIVITY: &str = "dev.abhinandmv.pocketdeck/.MainActivity";
 const DECK_PROVIDER: &str = "dev.abhinandmv.pocketdeck.usb";
 
 pub async fn watch(app: AppHandle, agent: Arc<Agent>) {
-    let adb = find_adb();
+    if let Ok(dir) = app.path().app_local_data_dir() {
+        let _ = OWN_DIR.set(dir);
+    }
     let mut ready = BTreeSet::new();
     let check = app.state::<CheckNow>();
     loop {
-        let (adb, agent, prev) = (adb.clone(), agent.clone(), ready.clone());
+        // Looked up every pass: adb may be installed, or downloaded below, while PocketDeck runs.
+        let adb = match locate() {
+            Some(adb) => adb,
+            None => match fetch(&app).await {
+                Ok(adb) => adb,
+                Err(e) => {
+                    crate::update(&app, |s| s.adb_error = Some(e));
+                    // Try again in a while, or when asked to look again.
+                    tokio::select! {
+                        () = tokio::time::sleep(Duration::from_secs(600)) => {}
+                        () = check.0.notified() => {}
+                    }
+                    continue;
+                }
+            },
+        };
+        let downloaded = is_own(&adb);
+        let (agent, prev) = (agent.clone(), ready.clone());
         // adb calls block, so they run off the async runtime.
         match tauri::async_runtime::spawn_blocking(move || tick(&adb, &agent, prev)).await {
             Ok(Ok(now)) => {
@@ -45,6 +66,7 @@ pub async fn watch(app: AppHandle, agent: Arc<Agent>) {
                 ready = now;
                 crate::update(&app, |s| {
                     s.adb_error = None;
+                    s.adb_downloaded = downloaded;
                     s.phones = ready.iter().cloned().collect();
                 });
             }
@@ -63,7 +85,7 @@ pub async fn watch(app: AppHandle, agent: Arc<Agent>) {
 /// replugging the phone (or restarting the Agent) brings it to the front again.
 fn tick(adb: &Path, agent: &Agent, prev: BTreeSet<String>) -> Result<BTreeSet<String>, String> {
     let out = hidden(adb).arg("devices").output().map_err(|e| {
-        format!("adb not found ({e}). Install Android SDK platform-tools or set ANDROID_HOME.")
+        format!("Couldn't run adb ({e}). Click Check for devices to try again.")
     })?;
     let mut now = BTreeSet::new();
     let port = format!("tcp:{USB_PORT}");
@@ -123,8 +145,6 @@ fn parse_devices(out: &str) -> Vec<&str> {
         .collect()
 }
 
-/// A Finder-launched app doesn't get the shell's PATH, so look in the usual SDK folders first.
-// shortcut: needs Android platform-tools installed; bundle adb with the Agent before a public release.
 /// A command that opens no console window: on Windows each call would flash one.
 pub(crate) fn hidden(program: impl AsRef<std::ffi::OsStr>) -> Command {
     #[allow(unused_mut)]
@@ -137,13 +157,25 @@ pub(crate) fn hidden(program: impl AsRef<std::ffi::OsStr>) -> Command {
     c
 }
 
+/// Where PocketDeck keeps its own copy of adb (set by [`watch`] at startup).
+static OWN_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// adb as [`locate`] finds it, else plain `adb` (whose error then says it's missing).
 pub fn find_adb() -> PathBuf {
-    let exe = if cfg!(windows) { "adb.exe" } else { "adb" };
+    locate().unwrap_or_else(|| PathBuf::from(ADB))
+}
+
+const ADB: &str = if cfg!(windows) { "adb.exe" } else { "adb" };
+
+/// An adb already on this computer comes first: two adb versions fight over the same port. Then
+/// PocketDeck's own copy. A Finder-launched app doesn't get the shell's PATH, so the usual
+/// folders are checked before PATH.
+fn locate() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let candidates = [
+    let sdks = [
         std::env::var_os("ANDROID_HOME").map(PathBuf::from),
         std::env::var_os("ANDROID_SDK_ROOT").map(PathBuf::from),
-        home.as_ref().map(|h| h.join("Library/Android/sdk")), // macOS
+        home.as_ref().map(|h| h.join("Library/Android/sdk")), // macOS (Android Studio)
         home.as_ref().map(|h| h.join("Android/Sdk")),         // Linux
         std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Android/Sdk")), // Windows
     ];
@@ -155,13 +187,99 @@ pub fn find_adb() -> PathBuf {
         .flatten()
         .filter(|e| e.file_name().to_string_lossy().starts_with("Google.PlatformTools"))
         .map(|e| Some(e.path()));
-    candidates
-        .into_iter()
-        .chain(winget)
-        .flatten()
-        .map(|sdk| sdk.join("platform-tools").join(exe))
-        .find(|p| p.exists())
-        .unwrap_or_else(|| PathBuf::from(exe)) // fall back to PATH
+    let in_sdks = sdks.into_iter().chain(winget).flatten().map(|sdk| sdk.join("platform-tools").join(ADB));
+    // Homebrew's `android-platform-tools`: Apple silicon, then Intel.
+    let brew = ["/opt/homebrew/bin", "/usr/local/bin"].map(|d| Path::new(d).join(ADB));
+    let own = OWN_DIR.get().map(|d| d.join("platform-tools").join(ADB));
+    let on_path = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).map(|d| d.join(ADB)).collect::<Vec<_>>())
+        .unwrap_or_default();
+    in_sdks
+        .chain(brew.into_iter().filter(|_| cfg!(target_os = "macos")))
+        .chain(on_path)
+        .chain(own)
+        .find(|p| p.is_file())
+}
+
+fn is_own(adb: &Path) -> bool {
+    OWN_DIR.get().is_some_and(|d| adb.starts_with(d))
+}
+
+/// Google's adb for this system, pinned to one version and checked against its SHA-256 (Google's
+/// repository lists the same files by SHA-1). Downloaded rather than shipped: its licence doesn't
+/// allow passing it on. To update: new name and hash from dl.google.com/android/repository/repository2-3.xml.
+#[cfg(target_os = "macos")]
+const PLATFORM_TOOLS: Option<(&str, &str, &[&str])> = Some((
+    "platform-tools_r37.0.4-darwin.zip",
+    "afc79bd65189cd57bbd55ee86cecbf5ceac7df986eb44c089fe20b2797112045",
+    &["platform-tools/adb"],
+));
+#[cfg(windows)]
+const PLATFORM_TOOLS: Option<(&str, &str, &[&str])> = Some((
+    "platform-tools_r37.0.4-win.zip",
+    "03970b47fa3fa4115287c1ed1a47226bbee4d7af467abf42b31ddcdbac02722a",
+    &["platform-tools/adb.exe", "platform-tools/AdbWinApi.dll", "platform-tools/AdbWinUsbApi.dll"],
+));
+#[cfg(not(any(target_os = "macos", windows)))]
+const PLATFORM_TOOLS: Option<(&str, &str, &[&str])> = None;
+
+/// Downloads Google's adb into PocketDeck's own folder, for computers that have none.
+async fn fetch(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = OWN_DIR.get().ok_or("PocketDeck has no folder to keep adb in")?.clone();
+    crate::update(app, |s| s.adb_fetching = true);
+    let result = tauri::async_runtime::spawn_blocking(move || fetch_into(&dir))
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
+    crate::update(app, |s| s.adb_fetching = false);
+    result.map_err(|e| format!("Couldn't get adb, which USB needs: {e}. Click Check for devices to try again."))
+}
+
+fn fetch_into(dir: &Path) -> Result<PathBuf, String> {
+    let (name, sha256, files) = PLATFORM_TOOLS.ok_or("there's no adb download for this system")?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let zip = dir.join("platform-tools.zip");
+    let mut response = crate::icons::client_with_timeout(false, Duration::from_secs(600))
+        .get(&format!("https://dl.google.com/android/repository/{name}"))
+        .header("User-Agent", "PocketDeck")
+        .call()
+        .map_err(|e| e.to_string())?;
+    let mut body = response.body_mut().with_config().limit(100 * 1024 * 1024).reader();
+    let mut file = std::fs::File::create(&zip).map_err(|e| e.to_string())?;
+    std::io::copy(&mut body, &mut file).map_err(|e| e.to_string())?;
+    drop(file);
+    let result = unpack(&zip, sha256, files, dir);
+    let _ = std::fs::remove_file(&zip);
+    result
+}
+
+/// Checks the download, then unpacks only `files`, into a fresh folder that replaces any old copy
+/// whole: a half-unpacked adb is never used. `tar` comes with macOS and Windows 10 and later.
+fn unpack(zip: &Path, sha256: &str, files: &[&str], dir: &Path) -> Result<PathBuf, String> {
+    let bytes = std::fs::read(zip).map_err(|e| e.to_string())?;
+    if hex::encode(Sha256::digest(&bytes)) != sha256 {
+        return Err("the download didn't match Google's file".into());
+    }
+    let new = dir.join("platform-tools.new");
+    let _ = std::fs::remove_dir_all(&new);
+    std::fs::create_dir_all(&new).map_err(|e| e.to_string())?;
+    let ok = hidden("tar")
+        .arg("-xf")
+        .arg(zip)
+        .arg("-C")
+        .arg(&new)
+        .args(files)
+        .status()
+        .map_err(|e| format!("couldn't unpack it ({e})"))?
+        .success();
+    let adb = new.join("platform-tools").join(ADB);
+    if !ok || !adb.is_file() {
+        return Err("couldn't unpack it".into());
+    }
+    let target = dir.join("platform-tools");
+    let _ = std::fs::remove_dir_all(&target);
+    std::fs::rename(new.join("platform-tools"), &target).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_dir_all(&new);
+    Ok(target.join(ADB))
 }
 
 /// The PocketDeck app version installed on phone `serial`, if it has one.
@@ -231,7 +349,52 @@ fn install_error(output: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{install_error, parse_devices, version_name};
+    use super::{fetch_into, hidden, install_error, parse_devices, unpack, version_name, ADB};
+    use sha2::{Digest, Sha256};
+
+    /// Downloads Google's real file (16 MB): `cargo test -- --ignored downloads_googles_adb`.
+    #[test]
+    #[ignore]
+    fn downloads_googles_adb() {
+        let dir = std::env::temp_dir().join(format!("pocketdeck-adb-{}", crate::agent::random_hex(6)));
+        let adb = fetch_into(&dir).unwrap();
+        let out = hidden(&adb).arg("version").output().unwrap();
+        assert!(String::from_utf8_lossy(&out.stdout).contains("Android Debug Bridge"));
+        assert!(!dir.join("platform-tools.zip").exists(), "the download is cleaned up");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn uses_downloaded_adb_only_when_it_matches_googles_file() {
+        let dir = std::env::temp_dir().join(format!("pocketdeck-adb-{}", crate::agent::random_hex(6)));
+        let src = dir.join("src/platform-tools");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join(ADB), b"adb").unwrap();
+        std::fs::write(src.join("fastboot"), b"not wanted").unwrap();
+        let zip = dir.join("pt.zip");
+        let made = hidden("tar")
+            .args(["-a", "-cf"])
+            .arg(&zip)
+            .arg("-C")
+            .arg(dir.join("src"))
+            .arg("platform-tools")
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let sha = hex::encode(Sha256::digest(std::fs::read(&zip).unwrap()));
+        let files = [format!("platform-tools/{ADB}")];
+        let files: Vec<&str> = files.iter().map(String::as_str).collect();
+        let out = dir.join("out");
+
+        let wrong = "0".repeat(64);
+        assert!(unpack(&zip, &wrong, &files, &out).is_err());
+        assert!(!out.join("platform-tools").exists(), "nothing is unpacked from a file that doesn't match");
+
+        let adb = unpack(&zip, &sha, &files, &out).unwrap();
+        assert_eq!(std::fs::read(&adb).unwrap(), b"adb");
+        assert!(!out.join("platform-tools/fastboot").exists(), "only the files adb needs");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn reads_the_installed_version() {

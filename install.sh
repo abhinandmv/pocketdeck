@@ -117,8 +117,9 @@ install_phone() {
   local adb serials apk="PocketDeck-$VERSION.apk" serial
   adb=$(find_adb)
   if [ -z "$adb" ]; then
-    echo "To install the phone app, open the Releases page on the phone and download $apk:"
-    echo "  https://github.com/$REPO/releases/latest"
+    # PocketDeck downloads Google's adb by itself, then offers to install the phone app.
+    echo "To put the app on your phone: plug it in with USB debugging on, and click Install in PocketDeck's"
+    echo "Settings. Or download $apk on the phone from https://github.com/$REPO/releases/latest"
     return
   fi
   serials=$("$adb" devices | awk 'NR > 1 && $2 == "device" { print $1 }')

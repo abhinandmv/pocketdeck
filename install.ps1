@@ -80,7 +80,9 @@ function Install-PocketDeck {
             Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
         if (-not $adb) { $adb = (Get-Command adb -ErrorAction SilentlyContinue).Source }
         if (-not $adb) {
-            Write-Host "To install the phone app, open https://github.com/$repo/releases/latest on the phone and download $apk."
+            # PocketDeck downloads Google's adb by itself, then offers to install the phone app.
+            Write-Host "To put the app on your phone: plug it in with USB debugging on, and click Install in PocketDeck's"
+            Write-Host "Settings. Or download $apk on the phone from https://github.com/$repo/releases/latest"
         } else {
             $serials = & $adb devices | Select-Object -Skip 1 | Where-Object { $_ -match '\tdevice$' } | ForEach-Object { ($_ -split '\t')[0] }
             if (-not $serials) {

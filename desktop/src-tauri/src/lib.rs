@@ -37,6 +37,10 @@ pub struct Status {
     wifi_on: bool,
     wifi_error: Option<String>,
     adb_error: Option<String>,
+    /// Downloading Google's adb, for a computer that has none.
+    adb_fetching: bool,
+    /// USB uses the adb PocketDeck downloaded (shown with Google's terms).
+    adb_downloaded: bool,
     server_error: Option<String>,
     /// Recent failed Actions, newest last.
     errors: Vec<ActionError>,

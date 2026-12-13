@@ -55,8 +55,8 @@ that turns my old Android phone into a Stream Deck-style key panel for my comput
    macOS, install.ps1 on Windows; there's no Linux version yet). Show me the command before running it.
 3. Walk me through turning on Developer options and USB debugging on my phone (on Xiaomi
    phones also "Install via USB"), then plugging it in.
-4. If the installer can't find adb, help me install Android SDK platform-tools, or tell me
-   how to install the PocketDeck .apk on the phone myself.
+4. If the installer doesn't put the app on my phone, show me the Install button in PocketDeck's
+   Settings (PocketDeck downloads adb itself), or how to install the PocketDeck .apk on the phone myself.
 5. Finish by checking that PocketDeck is running on the computer and that the phone shows
    as connected in its Phones page.
 
@@ -86,7 +86,7 @@ PocketDeck isn't signed with a paid Apple or Microsoft certificate, so a downloa
 For Wi-Fi, the phone has to reach PocketDeck on TCP port 47322. If the phone stays on the clock screen (Ambient) and never shows your Keys, it can't connect:
 
 - **Windows:** the first time PocketDeck starts, Windows Firewall asks to let it through. Allow **Private networks**, and make sure your Wi-Fi is set to Private (Settings → Network & internet → Wi-Fi → your network).
-- **USB on Windows:** PocketDeck needs `adb.exe` (`winget install Google.PlatformTools`).
+- **USB needs adb.** PocketDeck uses the one on your computer if there is one (Android Studio, Homebrew, winget). If not, it downloads Google's Android Platform Tools once (about 16 MB), checked against a pinned checksum, under [Google's terms](https://developer.android.com/studio/terms).
 
 ### Get started
 
@@ -155,7 +155,7 @@ A phone with a release build installed has to uninstall it before installing a d
 
 ### Troubleshooting
 
-- **The phone isn't found over USB.** The desktop app looks for `adb` in `ANDROID_HOME`, `ANDROID_SDK_ROOT`, the default Android Studio SDK folder, then `PATH`. Check that `adb devices` lists the phone and that you accepted the "Allow USB debugging" prompt on it.
+- **The phone isn't found over USB.** The desktop app looks for `adb` in `ANDROID_HOME`, `ANDROID_SDK_ROOT`, the default Android Studio SDK folder, winget's and Homebrew's folders and `PATH`, and downloads Google's when there's none. Check that `adb devices` lists the phone and that you accepted the "Allow USB debugging" prompt on it.
 - **Hotkey Keys flash red on macOS.** Allow PocketDeck in **System Settings → Privacy & Security → Accessibility**.
 - **Wi-Fi doesn't connect.** The phone and computer must be on the same network. Some shared networks (college, office, hotel) block devices from reaching each other; use USB there.
 - **Something failed.** **Settings → Recent problems** lists what went wrong lately.
