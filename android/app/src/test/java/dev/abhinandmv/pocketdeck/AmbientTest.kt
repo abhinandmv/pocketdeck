@@ -95,4 +95,19 @@ class AmbientTest {
         assertEquals(115_000, t.copy(playing = false).positionAt(3_000))
         assertEquals(listOf("shuffle", "previous", "playpause", "next", "repeat"), NowPlaying.CONTROLS)
     }
+
+    @Test
+    fun clockAndCardOnOneRowNeverOverlap() {
+        // The clock bottom-left (400 wide), the card bottom-centre (300) on a 1000-wide row, 32 apart.
+        // A big clock: the card moves right just enough.
+        assertEquals(0 to 432, rowStarts(1000, 32, 0 to 400, 1 to 300))
+        // A small clock: the card stays centred.
+        assertEquals(0 to 350, rowStarts(1000, 32, 0 to 200, 1 to 300))
+        // Left and right edges don't touch: both stay put.
+        assertEquals(0 to 700, rowStarts(1000, 32, 0 to 400, 2 to 300))
+        // The clock bottom-right (600), the card centred: the card moves left of it.
+        assertEquals(400 to 68, rowStarts(1000, 32, 2 to 600, 1 to 300))
+        // Too wide for both: the second follows the first instead of covering it.
+        assertEquals(0 to 732, rowStarts(1000, 32, 0 to 700, 2 to 500))
+    }
 }
