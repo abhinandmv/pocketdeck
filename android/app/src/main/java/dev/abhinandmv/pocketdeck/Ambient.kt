@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -100,8 +101,49 @@ enum class Spot(val wire: String, val alignment: Alignment) {
     BOTTOM("bottom", Alignment.BottomCenter),
     BOTTOM_RIGHT("bottomRight", Alignment.BottomEnd);
 
+    /** 0 left, 1 centre, 2 right; and 0 top, 1 middle, 2 bottom. */
+    val column: Int get() = ordinal % 3
+    val row: Int get() = ordinal / 3
+
     companion object {
         fun of(wire: String?) = entries.firstOrNull { it.wire == wire }
+    }
+}
+
+/**
+ * Where two things on one row start, left to right, for a row [width] wide: each at its column
+ * (0 left, 1 centre, 2 right), but a centred one moves aside to stay [gap] clear of the other.
+ * If both don't fit side by side, the second follows the first.
+ */
+fun rowStarts(width: Int, gap: Int, a: Pair<Int, Int>, b: Pair<Int, Int>): Pair<Int, Int> {
+    fun at(column: Int, w: Int) = when (column) { 0 -> 0; 1 -> (width - w) / 2; else -> width - w }
+    var (xa, xb) = at(a.first, a.second) to at(b.first, b.second)
+    val aFirst = a.first < b.first || (a.first == b.first && xa <= xb)
+    val (lw, rw) = if (aFirst) a.second to b.second else b.second to a.second
+    var (l, r) = if (aFirst) xa to xb else xb to xa
+    if (l + lw + gap > r) {
+        // The centred one gives way; a left or right one stays at its edge.
+        if ((if (aFirst) b.first else a.first) == 1) r = l + lw + gap else l = r - gap - lw
+        if (l < 0 || r + rw > width) { l = l.coerceAtLeast(0); r = l + lw + gap }
+    }
+    if (aFirst) { xa = l; xb = r } else { xb = l; xa = r }
+    return xa to xb
+}
+
+/** The clock and the card on one row at their own spots, never overlapping (see [rowStarts]). */
+@Composable
+private fun SharedRow(firstColumn: Int, secondColumn: Int, row: Int, modifier: Modifier, content: @Composable () -> Unit) {
+    val gap = with(LocalDensity.current) { 32.dp.roundToPx() }
+    Layout(content, modifier) { measurables, constraints ->
+        val (a, b) = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+        val (xa, xb) = rowStarts(constraints.maxWidth, gap, firstColumn to a.width, secondColumn to b.width)
+        val height = maxOf(a.height, b.height)
+        // Top row lines up their tops, the middle their centres, the bottom row their bottoms.
+        fun y(h: Int) = when (row) { 0 -> 0; 1 -> (height - h) / 2; else -> height - h }
+        layout(constraints.maxWidth, height) {
+            a.place(xa, y(a.height))
+            b.place(xb, y(b.height))
+        }
     }
 }
 
@@ -320,6 +362,14 @@ fun AmbientScreen(
         val musicCard = @Composable { Box(bounds) { Scaled(settings.musicScale) { NowPlayingCard(card!!, artwork, settings.musicControls, onControl, Modifier) } } }
         if (settings.clock && card != null && settings.clockAt == settings.musicAt) {
             Row(at(settings.clockAt), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+                clockFace()
+                musicCard()
+            }
+        } else if (settings.clock && card != null && settings.clockAt.row == settings.musicAt.row) {
+            // Same row, different spots (the clock bottom-left, the card bottom): placed together so they can't overlap.
+            val row = settings.clockAt.row
+            val edge = listOf(Alignment.TopCenter, Alignment.Center, Alignment.BottomCenter)[row]
+            SharedRow(settings.clockAt.column, settings.musicAt.column, row, Modifier.align(edge).fillMaxWidth().padding(24.dp)) {
                 clockFace()
                 musicCard()
             }
