@@ -449,7 +449,8 @@ private fun NowPlayingCard(track: NowPlaying, artwork: ImageBitmap?, controls: B
             Text(track.title, color = white, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(track.artist, color = white.copy(alpha = 0.75f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val at = track.positionAt(now)
-            Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Browsers often don't tell Windows a video's length: then there's no time to show.
+            if (track.durationMs > 0) Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(minutes(at), color = white.copy(alpha = 0.8f), fontSize = 10.sp)
                 Box(Modifier.weight(1f).height(3.dp).clip(CircleShape).background(white.copy(alpha = 0.25f))) {
                     val done = if (track.durationMs > 0) at.toFloat() / track.durationMs else 0f

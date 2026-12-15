@@ -332,7 +332,10 @@ mod win {
         let ms = |t: TimeSpan| (t.Duration.max(0) / 10_000) as u64;
         let duration_ms = ms(time.EndTime().ok()?).saturating_sub(ms(time.StartTime().ok()?));
         let mut position_ms = ms(time.Position().ok()?);
-        if playing {
+        if duration_ms == 0 {
+            // No length (browsers often give none): the card shows no time, so don't send a moving one.
+            position_ms = 0;
+        } else if playing {
             if let Ok(updated) = time.LastUpdatedTime() {
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -461,6 +464,22 @@ mod tests {
         println!("{track:?}");
         let art = win::artwork().expect("a cover");
         println!("cover: {} ({} chars)", &art[..30], art.len());
+    }
+
+    /// Pauses and resumes what's playing: `cargo test -- --ignored live_windows_play_pause`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn live_windows_play_pause() {
+        let before = win::read().expect("play something first");
+        let flip = || {
+            control(&before.app, "playpause").unwrap();
+            std::thread::sleep(Duration::from_millis(800));
+            win::read().unwrap().playing
+        };
+        assert_eq!(flip(), !before.playing, "first press didn't flip it");
+        assert_eq!(flip(), before.playing, "second press didn't flip it back");
+        assert!(control("not-this-app", "playpause").is_err(), "only the app on the card");
     }
 
     #[test]
