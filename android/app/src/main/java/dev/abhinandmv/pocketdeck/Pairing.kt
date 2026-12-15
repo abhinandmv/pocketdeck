@@ -77,6 +77,21 @@ class Pairing(context: Context) {
     /** Drops a kept computer's pairing (the ⚙ sheet's Forget). The one in use isn't kept under "agent-", so it stays. */
     fun forget(agentId: String) = prefs.edit().remove("agent-$agentId").apply()
 
+    /**
+     * The computer in use says it forgot this Deck (#44): its pairing goes, so the ⚙ sheet stops offering it.
+     * Believed only from that computer: over Wi-Fi the socket is pinned to its certificate (unless a QR code's
+     * computer is being tried); over USB, only when adb delivered its fingerprint, i.e. the cable is in it.
+     * Returns the ID dropped, or null if not believed.
+     */
+    fun forgotten(link: Link, agentId: String): String? {
+        val active = this.agentId ?: return null
+        val believed = believesForgotten(link, active, agentId, prefs.getString("usbFingerprint", null), pendingCode(Link.WIFI) != null)
+        if (!believed) return null
+        prefs.edit().remove("agentId").remove("deckToken").remove("fingerprint").remove("host").remove("wifiPort")
+            .remove("agentName").apply()
+        return active
+    }
+
     /** Reads a pairing QR code. It comes from a camera, so every field is checked. */
     fun setFromQr(text: String): Boolean {
         val uri = runCatching { Uri.parse(text) }.getOrNull() ?: return false
@@ -171,6 +186,13 @@ class Pairing(context: Context) {
             mac.init(SecretKeySpec(token.toByteArray(), "HmacSHA256"))
             return mac.doFinal("pocketdeck/1|${link.label}|$nonce".toByteArray()).toHex()
         }
+
+        /** See [forgotten]. An agent ID is the first 16 characters of its certificate's fingerprint. */
+        fun believesForgotten(link: Link, active: String, claimed: String, usbFingerprint: String?, qrPending: Boolean) =
+            claimed == active && when (link) {
+                Link.WIFI -> !qrPending
+                Link.USB -> usbFingerprint?.startsWith(active) == true
+            }
 
         /** [expected]: the fingerprint that came over adb or in the QR code; none means don't trust. */
         fun accepts(expected: String?, fingerprint: String) = expected != null && expected == fingerprint

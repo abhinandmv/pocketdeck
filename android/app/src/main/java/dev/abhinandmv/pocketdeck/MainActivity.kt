@@ -191,7 +191,7 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
                 computers = pairing.computers(),
                 onComputer = { id -> showSettings = false; pairing.use(id); link.start(Link.WIFI) },
                 // Its selection goes too, so the next prune can let its media go.
-                onForget = { id -> pairing.forget(id); getSharedPreferences("ambient", MODE_PRIVATE).edit().remove("selection-$id").apply() },
+                onForget = { id -> pairing.forget(id); dropSelection(id) },
                 onDismiss = { showSettings = false },
             )
         }
@@ -251,6 +251,16 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
     override fun appUpdate(version: String) {
         latestApp.value = version.ifEmpty { null }
     }
+
+    override fun forgotten(agentId: String) {
+        dropSelection(agentId)
+        // With no computer in use now, this shows how to pair instead of retrying one that's gone.
+        link.start()
+    }
+
+    /** A forgotten computer's Ambient choice goes too, so the next prune can let its media go. */
+    private fun dropSelection(agentId: String) =
+        getSharedPreferences("ambient", MODE_PRIVATE).edit().remove("selection-$agentId").apply()
 
     /** What's playing changed. A new track's cover comes with it; otherwise the last one stays. */
     override fun nowPlaying(track: NowPlaying?, artwork: String?) {

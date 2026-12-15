@@ -49,6 +49,9 @@ class AgentLink(
 
         /** The phone app version in the latest release (the ⚙ sheet shows it when it's newer). */
         fun appUpdate(version: String)
+
+        /** The computer [agentId] forgot this Deck, and its pairing is gone (#44). */
+        fun forgotten(agentId: String)
     }
 
     // Pings make a pulled cable or a lost Wi-Fi show up as a failure within seconds.
@@ -172,6 +175,10 @@ class AgentLink(
                 val asked = pairingOn === webSocket
                 pairingOn = null
                 if (!asked || !pairing.savePaired(msg, link)) webSocket.close(1000, null)
+            }
+            "forgotten" -> {
+                pairing.forgotten(link, msg.optString("agentId"))?.let(events::forgotten)
+                webSocket.close(1000, null)
             }
             "pages" -> {
                 events.pages(text)
