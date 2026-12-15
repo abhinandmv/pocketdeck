@@ -1,7 +1,7 @@
-//! What Spotify or Apple Music is playing on this computer, for the now-playing card on Ambient
-//! (asked through AppleScript about once a second), and the card's controls.
-//! Only apps already running are asked: AppleScript would otherwise launch them, or ask where
-//! a missing one is.
+//! What's playing on this computer, for the now-playing card on Ambient (asked about once a
+//! second), and the card's controls. macOS: Spotify or Apple Music, through AppleScript; only apps
+//! already running are asked, as AppleScript would otherwise launch them, or ask where a missing
+//! one is. Windows: whichever app Windows' media controls show (Spotify, a browser, Media Player…).
 
 use std::{process::Command, sync::Arc, time::Duration};
 
@@ -104,6 +104,9 @@ pub async fn watch(app: AppHandle) {
 
 /// Runs one of [CONTROLS] in the app that's showing on the card. Blocking.
 pub fn control(app_name: &str, control: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    return win::control(app_name, control);
+    #[allow(unreachable_code)]
     let script = match (app_name, control) {
         ("spotify", "playpause") => r#"tell application "Spotify" to playpause"#,
         ("spotify", "next") => r#"tell application "Spotify" to next track"#,
@@ -136,6 +139,9 @@ pub fn control(app_name: &str, control: &str) -> Result<(), String> {
 /// What's playing now: a playing app first, else a paused one; None if neither has a track. Also
 /// whether macOS let PocketDeck ask (None: no music app was running to ask).
 fn read() -> (Option<Track>, Option<bool>) {
+    #[cfg(windows)]
+    return (win::read(), None);
+    #[allow(unreachable_code)]
     let mut allowed = None;
     let tracks: Vec<Track> = [("spotify", "Spotify", SPOTIFY), ("music", "Music", MUSIC)]
         .into_iter()
@@ -232,6 +238,9 @@ fn artwork(track: &Track) -> Option<String> {
     if let Some(url) = &track.artwork_url {
         return icons::image_data_url(url).ok();
     }
+    #[cfg(windows)]
+    return win::artwork();
+    #[allow(unreachable_code)]
     if track.app != "music" {
         return None;
     }
@@ -253,6 +262,147 @@ close access f"#,
         "image/jpeg"
     };
     Some(format!("data:{kind};base64,{}", icons::base64(&bytes)))
+}
+
+/// The card's `app` for a Windows media session's app ID: `Spotify.exe` → `spotify`; a Store
+/// app's `Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic` → `microsoft.zunemusic_8wekyb3d8bbwe`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn windows_app(app_id: &str) -> String {
+    let id = app_id.split('!').next().unwrap_or(app_id).to_lowercase();
+    id.strip_suffix(".exe").unwrap_or(&id).to_string()
+}
+
+/// How far a Windows position has moved since Windows last updated it, while playing: it only
+/// updates now and then. Times are 100 ns ticks; the result is clamped to the track's length.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn windows_position_ms(position_ms: u64, duration_ms: u64, updated_ticks: i64, now_ticks: i64) -> u64 {
+    let moved = (now_ticks - updated_ticks).max(0) as u64 / 10_000;
+    let at = position_ms + moved;
+    if duration_ms > 0 { at.min(duration_ms) } else { at }
+}
+
+/// Windows: the media session Windows shows in its own media controls.
+#[cfg(windows)]
+mod win {
+    use windows::{
+        Foundation::TimeSpan,
+        Media::{
+            Control::{
+                GlobalSystemMediaTransportControlsSession as Session,
+                GlobalSystemMediaTransportControlsSessionManager as Sessions,
+                GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
+            },
+            MediaPlaybackAutoRepeatMode as Repeat,
+        },
+        Storage::Streams::DataReader,
+        Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx},
+    };
+
+    use super::Track;
+
+    /// 100 ns ticks from 1601 to 1970, for Windows' UniversalTime.
+    const TICKS_TO_UNIX: i64 = 116_444_736_000_000_000;
+    const MAX_COVER: u32 = 2 * 1024 * 1024;
+
+    fn session() -> Option<Session> {
+        // SAFETY: joins this blocking-pool thread to the multithreaded apartment (see system.rs).
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        Sessions::RequestAsync().ok()?.join().ok()?.GetCurrentSession().ok()
+    }
+
+    fn app_of(s: &Session) -> String {
+        s.SourceAppUserModelId().map(|a| super::windows_app(&a.to_string())).unwrap_or_default()
+    }
+
+    pub fn read() -> Option<Track> {
+        let s = session()?;
+        let info = s.GetPlaybackInfo().ok()?;
+        let playing = match info.PlaybackStatus().ok()? {
+            Status::Playing => true,
+            Status::Paused => false,
+            _ => return None, // stopped, opening, closed: no card
+        };
+        let props = s.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
+        let title = props.Title().ok()?.to_string();
+        if title.is_empty() {
+            return None;
+        }
+        let artist = props.Artist().map(|a| a.to_string()).unwrap_or_default();
+        let time = s.GetTimelineProperties().ok()?;
+        let ms = |t: TimeSpan| (t.Duration.max(0) / 10_000) as u64;
+        let duration_ms = ms(time.EndTime().ok()?).saturating_sub(ms(time.StartTime().ok()?));
+        let mut position_ms = ms(time.Position().ok()?);
+        if playing {
+            if let Ok(updated) = time.LastUpdatedTime() {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| (d.as_nanos() / 100) as i64);
+                position_ms = super::windows_position_ms(position_ms, duration_ms, updated.UniversalTime, now + TICKS_TO_UNIX);
+            }
+        }
+        let shuffle = info.IsShuffleActive().and_then(|b| b.Value()).unwrap_or(false);
+        let repeat = match info.AutoRepeatMode().and_then(|r| r.Value()) {
+            Ok(Repeat::List) => "all",
+            Ok(Repeat::Track) => "one",
+            _ => "off",
+        };
+        Some(Track {
+            app: app_of(&s),
+            // Windows gives no track ID: the title and artist stand in, so new cover art goes with a new song.
+            id: format!("{title}\u{1e}{artist}"),
+            title,
+            artist,
+            duration_ms,
+            position_ms,
+            playing,
+            shuffle,
+            repeat: repeat.into(),
+            artwork_url: None,
+        })
+    }
+
+    /// The current session's cover, as a `data:` URL.
+    pub fn artwork() -> Option<String> {
+        let thumbnail = session()?.TryGetMediaPropertiesAsync().ok()?.join().ok()?.Thumbnail().ok()?;
+        let stream = thumbnail.OpenReadAsync().ok()?.join().ok()?;
+        let size = u32::try_from(stream.Size().ok()?).ok().filter(|n| (1..=MAX_COVER).contains(n))?;
+        let reader = DataReader::CreateDataReader(&stream).ok()?;
+        reader.LoadAsync(size).ok()?.join().ok()?;
+        let mut bytes = vec![0u8; size as usize];
+        reader.ReadBytes(&mut bytes).ok()?;
+        let kind = if bytes.starts_with(b"\x89PNG") { "image/png" } else { "image/jpeg" };
+        Some(format!("data:{kind};base64,{}", super::icons::base64(&bytes)))
+    }
+
+    /// One of the card's controls, for the app the card shows (and only that one).
+    pub fn control(app: &str, control: &str) -> Result<(), String> {
+        let none = || "Nothing is playing to control.".to_string();
+        if !super::CONTROLS.contains(&control) {
+            return Err(none());
+        }
+        let s = session().filter(|s| app_of(s) == app).ok_or_else(none)?;
+        let done = match control {
+            "playpause" => s.TryTogglePlayPauseAsync(),
+            "next" => s.TrySkipNextAsync(),
+            "previous" => s.TrySkipPreviousAsync(),
+            "shuffle" => {
+                let on = s.GetPlaybackInfo().and_then(|i| i.IsShuffleActive()).and_then(|b| b.Value()).unwrap_or(false);
+                s.TryChangeShuffleActiveAsync(!on)
+            }
+            // Off → all → one → off, like the apps' own button.
+            _ => {
+                let next = match s.GetPlaybackInfo().and_then(|i| i.AutoRepeatMode()).and_then(|r| r.Value()) {
+                    Ok(Repeat::List) => Repeat::Track,
+                    Ok(Repeat::Track) => Repeat::None,
+                    _ => Repeat::List,
+                };
+                s.TryChangeAutoRepeatModeAsync(next)
+            }
+        }
+        .and_then(|op| op.join())
+        .map_err(|e| e.to_string())?;
+        if done { Ok(()) } else { Err("The music app didn't take that.".into()) }
+    }
 }
 
 #[cfg(test)]
@@ -300,6 +450,28 @@ mod tests {
         // Stopped (the script returns nothing) or anything malformed: no track.
         assert!(parse("music", "").is_none());
         assert!(parse("spotify", &["playing", "x"].join(S)).is_none());
+    }
+
+    /// Prints what Windows says is playing: `cargo test -- --ignored --nocapture live_windows_now_playing`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn live_windows_now_playing() {
+        let track = win::read().expect("play something first");
+        println!("{track:?}");
+        let art = win::artwork().expect("a cover");
+        println!("cover: {} ({} chars)", &art[..30], art.len());
+    }
+
+    #[test]
+    fn windows_sessions() {
+        assert_eq!(windows_app("Spotify.exe"), "spotify");
+        assert_eq!(windows_app("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"), "microsoft.zunemusic_8wekyb3d8bbwe");
+        // Playing: 3 s since Windows last updated 10 s → 13 s, but never past the end.
+        assert_eq!(windows_position_ms(10_000, 200_000, 0, 30_000_000), 13_000);
+        assert_eq!(windows_position_ms(199_000, 200_000, 0, 30_000_000), 200_000);
+        // A clock running behind Windows' doesn't move it backwards.
+        assert_eq!(windows_position_ms(10_000, 200_000, 30_000_000, 0), 10_000);
     }
 
     #[test]
