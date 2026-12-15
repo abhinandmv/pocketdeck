@@ -98,6 +98,10 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(stream: S, link: Link, app: A
         return;
     };
     let Some((deck_id, reply)) = authenticate(&agent, link, &nonce, &text) else {
+        // A Deck this computer forgot: say so, so it drops this computer from its list (#44).
+        if is_forgotten_hello(&agent, &text) {
+            let _ = ws.send(Message::text(forgotten(&agent))).await;
+        }
         let _ = ws.close(None).await;
         return;
     };
@@ -169,7 +173,12 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(stream: S, link: Link, app: A
                 let Some(Ok(msg)) = msg else { break };
                 quiet.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(15));
                 let wifi_off = link == Link::Wifi && !crate::wifi_on(&app);
-                if msg.is_close() || wifi_off || !agent.is_paired(&deck_id) {
+                if !agent.is_paired(&deck_id) {
+                    // Forgotten while connected: tell it before closing (#44).
+                    let _ = ws.send(Message::text(forgotten(&agent))).await;
+                    break;
+                }
+                if msg.is_close() || wifi_off {
                     break;
                 }
                 let Ok(text) = msg.to_text() else { continue };
@@ -348,6 +357,17 @@ fn computer_name() -> Option<String> {
     (out.status.success() && !name.is_empty()).then_some(name)
 }
 
+/// Tells a Deck this computer forgot it. It names the computer, which the Deck checks it can trust.
+fn forgotten(agent: &Agent) -> String {
+    json!({ "type": "forgotten", "agentId": agent.id }).to_string()
+}
+
+/// A `hello` from a Deck this computer has no pairing for (forgotten, or never paired).
+fn is_forgotten_hello(agent: &Agent, text: &str) -> bool {
+    let Ok(msg) = serde_json::from_str::<Value>(text) else { return false };
+    msg["type"] == "hello" && msg["deckId"].as_str().is_some_and(|id| !agent.is_paired(id))
+}
+
 /// The address other devices on the network reach this computer at. Connecting a UDP
 /// socket sends nothing; it only asks the OS which interface it would route through.
 pub fn lan_ip() -> Option<IpAddr> {
@@ -358,7 +378,7 @@ pub fn lan_ip() -> Option<IpAddr> {
 
 #[cfg(test)]
 mod tests {
-    use super::authenticate;
+    use super::{authenticate, forgotten, is_forgotten_hello};
     use crate::agent::{
         Link,
         tests::{sign, temp_agent},
@@ -397,5 +417,21 @@ mod tests {
             authenticate(&agent, Link::Usb, "n2", r#"{"type":"press","deckId":"d1"}"#).is_none()
         );
         assert!(authenticate(&agent, Link::Usb, "n2", "not json").is_none());
+    }
+
+    #[test]
+    fn a_forgotten_deck_is_told() {
+        let agent = temp_agent();
+        let code = agent.issue_code(Link::Usb);
+        let pair = format!(r#"{{"type":"pair","code":"{code}","deckId":"d1","name":"Phone"}}"#);
+        authenticate(&agent, Link::Usb, "n", &pair).unwrap();
+        let hello = r#"{"type":"hello","deckId":"d1","proof":"00"}"#;
+        assert!(!is_forgotten_hello(&agent, hello), "still paired: a bad proof isn't a forget");
+        agent.forget("d1");
+        assert!(is_forgotten_hello(&agent, hello));
+        assert!(!is_forgotten_hello(&agent, r#"{"type":"pair","deckId":"d1"}"#));
+        assert!(!is_forgotten_hello(&agent, "not json"));
+        let told: serde_json::Value = serde_json::from_str(&forgotten(&agent)).unwrap();
+        assert_eq!((told["type"].as_str(), told["agentId"].as_str()), (Some("forgotten"), Some(agent.id.as_str())));
     }
 }
