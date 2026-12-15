@@ -28,6 +28,9 @@ class MediaLibrary(
     interface SelectionStore {
         fun load(): List<String>
         fun save(names: List<String>)
+
+        /** Every name a selection still wants, including other computers' (#41): these are never pruned. */
+        fun kept(): Set<String> = load().toSet()
     }
 
     init {
@@ -61,7 +64,7 @@ class MediaLibrary(
      */
     @Synchronized
     fun pruneUnselected(keepAfter: Long): Int {
-        val shown = selection.load().toSet()
+        val shown = selection.kept()
         val old = items().filter { it.name !in shown && it.file.lastModified() < keepAfter }
         old.forEach { it.file.delete() }
         return old.size

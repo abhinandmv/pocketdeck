@@ -56,6 +56,28 @@ class MediaLibraryTest {
     }
 
     @Test
+    fun pruneKeepsWhatAnotherComputerChose() {
+        // #41: the Mac's live wallpaper stays while the PC's choice is shown, so switching back needs no resend.
+        val other = mutableSetOf<String>()
+        val perComputer = object : MediaLibrary.SelectionStore by store {
+            override fun kept() = saved.toSet() + other
+        }
+        val lib = MediaLibrary(File(root, "library"), perComputer, freeBytes = { Long.MAX_VALUE })
+        val macs = lib.add("mac wallpaper".byteInputStream(), "mp4")
+        val pcs = lib.add("pc wallpaper".byteInputStream(), "png")
+        listOf(macs, pcs).forEach { it.file.setLastModified(1_000_000) }
+        other += macs.name
+        lib.select(listOf(pcs.name))
+
+        assertEquals(0, lib.pruneUnselected(keepAfter = 2_000_000))
+        assertEquals(listOf(pcs.name), lib.selected().map { it.name })
+        // Once no computer wants it (that computer forgotten), it goes.
+        other.clear()
+        assertEquals(1, lib.pruneUnselected(keepAfter = 2_000_000))
+        assertEquals(listOf(pcs.name), lib.items().map { it.name })
+    }
+
+    @Test
     fun selectionFollowsSelectAndDeletes() {
         val a = add("one")
         val b = add("two")
