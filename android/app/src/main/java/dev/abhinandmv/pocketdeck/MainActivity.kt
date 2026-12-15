@@ -57,9 +57,18 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
         val store = getSharedPreferences("ambient", MODE_PRIVATE)
         MediaLibrary(
             java.io.File(filesDir, "library"),
+            // One selection per computer (#41), so Ambient follows the computer the phone is on.
+            // "selection" is the last one shown: what a computer that hasn't chosen yet keeps showing.
             object : MediaLibrary.SelectionStore {
-                override fun load() = store.getString("selection", "")!!.split('\n').filter { it.isNotEmpty() }
-                override fun save(names: List<String>) = store.edit().putString("selection", names.joinToString("\n")).apply()
+                fun names(s: String?) = s.orEmpty().split('\n').filter { it.isNotEmpty() }
+                override fun load() = names(store.getString("selection-${pairing.agentId}", null) ?: store.getString("selection", ""))
+                override fun save(names: List<String>) {
+                    val joined = names.joinToString("\n")
+                    val edit = store.edit().putString("selection", joined)
+                    pairing.agentId?.let { edit.putString("selection-$it", joined) }
+                    edit.apply()
+                }
+                override fun kept() = store.all.filterKeys { it.startsWith("selection") }.values.flatMap { names(it as? String) }.toSet()
             },
         )
     }
@@ -181,7 +190,8 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
                 onPair = { showSettings = false; scanQr() },
                 computers = pairing.computers(),
                 onComputer = { id -> showSettings = false; pairing.use(id); link.start(Link.WIFI) },
-                onForget = { id -> pairing.forget(id) },
+                // Its selection goes too, so the next prune can let its media go.
+                onForget = { id -> pairing.forget(id); getSharedPreferences("ambient", MODE_PRIVATE).edit().remove("selection-$id").apply() },
                 onDismiss = { showSettings = false },
             )
         }
@@ -191,7 +201,8 @@ class MainActivity : ComponentActivity(), AgentLink.Events {
         val justConnected = connected != null && this.connected.value == null
         status.value = text
         this.connected.value = connected
-        if (justConnected) reportLibrary()
+        // Re-read, not just report: the computer may be another one, with its own selection.
+        if (justConnected) refreshLibrary()
         if (connected != null) awaySince.longValue = 0L
         else if (awaySince.longValue == 0L) awaySince.longValue = SystemClock.elapsedRealtime()
     }
